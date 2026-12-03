@@ -33,5 +33,6 @@ jobs:
             - name: Install TestBox and bx-compat-cfml
               run: box install
 
+            # setup-boxlang exports BOXLANG_HOME, which wins over the --bx-home the script passes
             - name: Run the specs, plain and with bx-compat-cfml
-              run: bash scripts/test.sh
+              run: env -u BOXLANG_HOME bash scripts/test.sh
