@@ -3,7 +3,7 @@
     "version":"0.1.0",
     "author":"Robert Zehnder",
     "slug":"bx-unfurl",
-    "shortDescription":"Link previews for BoxLang: fetch a page safely and read its Open Graph, Twitter and HTML metadata, with GitHub repository, issue and pull request cards.",
+    "shortDescription":"Link previews for BoxLang. unfurl() fetches a URL and returns its Open Graph, Twitter card and HTML metadata as one struct. It refuses internal addresses on every redirect hop to block SSRF, and reads GitHub, YouTube, Vimeo, npm, ForgeBox, Mastodon, Bluesky, Reddit and Wikipedia from their APIs for richer cards. Supports oEmbed.",
     "type":"boxlang-modules",
     "keywords":[
         "boxlang",
