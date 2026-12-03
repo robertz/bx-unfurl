@@ -1,0 +1,35 @@
+/**
+ * Vimeo videos, from Vimeo's oEmbed endpoint (no key).
+ * details: { kind: "video", id, duration (seconds) }
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "vimeo"
+	}
+
+	/** { id } */
+	struct function target( required string address ) {
+		var found = reFindNoCase( "^https?://(?:(?:www\.)?vimeo\.com/(?:channels/[^/]+/|groups/[^/]+/videos/)?|player\.vimeo\.com/video/)([0-9]+)(?:[/?##].*)?$", arguments.address, 1, true )
+		return found.pos[ 1 ] ? { id: found.match[ 2 ] } : {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		try {
+			var page = "https://vimeo.com/" & arguments.target.id
+			var answer = getJson( arguments.fetcher, endpoint( arguments.config, "vimeo" ) & "?url=" & encode( page ) )
+			if ( !isStruct( answer ) || !len( answer.title ?: "" ) ) {
+				return {}
+			}
+			var result = fromOEmbed( answer )
+			result.siteName    = "Vimeo"
+			// "2013-10-15 14:08:29"
+			result.publishedAt = answer.upload_date ?: ""
+			result.details     = { kind: "video", id: arguments.target.id, duration: number( answer.duration ?: 0 ) }
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+}

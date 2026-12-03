@@ -1,0 +1,70 @@
+/**
+ * Mastodon posts (https://server/@user/123456), from the post's own server's
+ * public API. Any address shaped like that is tried, so a server running
+ * other software just doesn't answer and the page is read instead.
+ *
+ * A post behind a content warning keeps its text out: the description is the
+ * warning, and the image is the author's avatar rather than the media.
+ * details: { kind: "post", network: "mastodon", account, replies, boosts, favourites, contentWarning, sensitive }
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "mastodon"
+	}
+
+	/** { server, id } */
+	struct function target( required string address ) {
+		var found = reFindNoCase( "^(https?://[a-z0-9.:\[\]-]+)/@[a-z0-9_]+(?:@[a-z0-9.-]+)?/([0-9]{1,20})/?(?:[?##].*)?$", arguments.address, 1, true )
+		return found.pos[ 1 ] ? { server: found.match[ 2 ], id: found.match[ 3 ] } : {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		try {
+			var post = getJson( arguments.fetcher, arguments.target.server & "/api/v1/statuses/" & arguments.target.id )
+			if ( !isStruct( post ) || !isStruct( post.account ?: "" ) ) {
+				return {}
+			}
+			// a boost: the card is the boosted post
+			if ( isStruct( post.reblog ?: "" ) ) {
+				post = post.reblog
+			}
+			var account = post.account
+			var warning = trim( post.spoiler_text ?: "" )
+			var sensitive = ( post.sensitive ?: false ) || len( warning )
+			var image = ""
+			if ( !sensitive ) {
+				for ( var media in post.media_attachments ?: [] ) {
+					if ( listFindNoCase( "image,gifv,video", media.type ?: "" ) && len( httpOnly( media.preview_url ?: "" ) ) ) {
+						image = httpOnly( media.preview_url )
+						break
+					}
+				}
+			}
+			var displayName = len( trim( account.display_name ?: "" ) ) ? trim( account.display_name ) : ( account.username ?: "" )
+			var acct = account.acct ?: ( account.username ?: "" )
+			var result = partial()
+			result.title       = "#displayName# (@#acct#)"
+			result.description = len( warning ) ? "CW: " & warning : htmlToText( post.content ?: "" )
+			result.image       = len( image ) ? image : httpOnly( account.avatar ?: "" )
+			result.siteName    = reReplace( arguments.target.server, "^https?://", "" )
+			result.type        = "post"
+			result.author      = { name: displayName, url: httpOnly( account.url ?: "" ) }
+			result.publishedAt = post.created_at ?: ""
+			result.details     = {
+				kind           : "post",
+				network        : "mastodon",
+				account        : account.acct ?: "",
+				replies        : number( post.replies_count ?: 0 ),
+				boosts         : number( post.reblogs_count ?: 0 ),
+				favourites     : number( post.favourites_count ?: 0 ),
+				contentWarning : warning,
+				sensitive      : sensitive ? true : false
+			}
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+}

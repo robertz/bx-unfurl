@@ -1,0 +1,52 @@
+/**
+ * bx-unfurl: link previews for BoxLang. Fetches a page and reads its Open
+ * Graph, Twitter and plain HTML metadata with jsoup (jar in libs/). Sites
+ * with a better API (GitHub, YouTube, npm, Bluesky...) are read from it instead.
+ * Settings go in boxlang.json under modules.bxUnfurl.settings, or per call
+ * in the options of unfurl().
+ */
+class {
+
+	this.version     = "0.1.0";
+	this.mapping     = "bxUnfurl";
+	this.author      = "Robert Zehnder";
+	this.description = "Fetches a page's Open Graph / Twitter metadata for link previews, refusing internal addresses.";
+	this.webURL      = "https://github.com/robertz/bx-unfurl";
+	this.enabled     = true;
+
+	function configure() {
+		settings = {
+			userAgent             : "bx-unfurl/#this.version# (+https://github.com/robertz/bx-unfurl)",
+			timeoutSeconds        : 8,
+			maxBytes              : 1048576,
+			maxRedirects          : 5,
+			allowPrivateAddresses : false,
+			// sites read from their own API instead of their pages (models/providers); [] for none
+			providers             : [ "github", "youtube", "vimeo", "npm", "forgebox", "bluesky", "reddit", "wikipedia", "mastodon" ],
+			// read a page's oEmbed endpoint, when it names one, for author, thumbnail and embed
+			oembed                : true,
+			// the providers' APIs; override one at a time (tests, a GitHub Enterprise server)
+			endpoints             : {
+				github       : "https://api.github.com",
+				youtube      : "https://www.youtube.com/oembed",
+				vimeo        : "https://vimeo.com/api/oembed.json",
+				npm          : "https://registry.npmjs.org",
+				npmDownloads : "https://api.npmjs.org",
+				forgebox     : "https://forgebox.io/api/v1",
+				bluesky      : "https://public.api.bsky.app",
+				reddit       : "https://www.reddit.com",
+				// "": each article's own https://<lang>.wikipedia.org
+				wikipedia    : ""
+			},
+			// optional: GitHub allows 60 calls an hour without one, 5000 with
+			githubToken           : ""
+		};
+	}
+
+	function onLoad() {
+	}
+
+	function onUnload() {
+	}
+
+}

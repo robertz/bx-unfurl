@@ -1,0 +1,269 @@
+/**
+ * The providers, against a local server standing in for each site's API.
+ * The response bodies follow the real APIs' shapes (checked December 2026,
+ * except Reddit and Wikipedia, which couldn't be fetched from where these
+ * were written).
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function json( required data ) {
+		return { status: 200, headers: { "Content-Type": "application/json" }, body: jsonSerialize( arguments.data ) }
+	}
+
+	function beforeAll() {
+		variables.api = new tests.helpers.PageServer()
+		var base = api.at( "" )
+		variables.options = {
+			allowPrivateAddresses : true,
+			timeoutSeconds        : 2,
+			endpoints             : {
+				github       : base,
+				youtube      : base & "/youtube/oembed",
+				vimeo        : base & "/vimeo/oembed.json",
+				npm          : base & "/npm",
+				npmDownloads : base & "/npm-downloads",
+				forgebox     : base & "/forgebox/api/v1",
+				bluesky      : base & "/bsky",
+				reddit       : base & "/reddit",
+				wikipedia    : base & "/wiki"
+			}
+		}
+
+		api.on( "/youtube/oembed", ( headers ) => json( {
+			title: "A talk", author_name: "BoxLang", author_url: "https://www.youtube.com/@boxlang", type: "video", height: 113, width: 200,
+			provider_name: "YouTube", provider_url: "https://www.youtube.com/", thumbnail_height: 360, thumbnail_width: 480,
+			thumbnail_url: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", html: "<iframe src=""https://www.youtube.com/embed/dQw4w9WgXcQ""></iframe>"
+		} ) )
+		api.on( "/vimeo/oembed.json", ( headers ) => json( {
+			type: "video", provider_name: "Vimeo", title: "The New Vimeo Player", author_name: "Vimeo", author_url: "https://vimeo.com/staff",
+			html: "<iframe></iframe>", width: 480, height: 270, duration: 62, description: "Rebuilt.", upload_date: "2013-10-15 14:08:29",
+			thumbnail_url: "https://i.vimeocdn.com/video/1.jpg", thumbnail_width: 295, thumbnail_height: 166, video_id: 76979871
+		} ) )
+		api.on( "/npm/express/latest", ( headers ) => json( {
+			name: "express", version: "5.3.0", description: "Fast, unopinionated, minimalist web framework", license: "MIT",
+			homepage: "https://expressjs.com/", author: { name: "TJ Holowaychuk", email: "tj@vision-media.ca" },
+			repository: { type: "git", url: "git+https://github.com/expressjs/express.git" }
+		} ) )
+		api.on( "/npm-downloads/downloads/point/last-week/express", ( headers ) => json( { downloads: 198912592, start: "2026-11-25", end: "2026-12-01", package: "express" } ) )
+		// the server decodes %2F, so the scoped name arrives as two segments
+		api.on( "/npm/@scope/thing/1.2.3", ( headers ) => json( { name: "@scope/thing", version: "1.2.3", description: "Scoped", author: "Ada Lovelace <ada@example.com>" } ) )
+		api.on( "/forgebox/api/v1/entry/bx-feeds", ( headers ) => json( {
+			error: false, messages: [],
+			data: {
+				title: "BxFeeds", slug: "bx-feeds", summary: "RSS, Atom, JSON Feed, OPML and WebSub for BoxLang", typeName: "BoxLang Modules",
+				homeURL: "https://github.com/robertz/bx-feeds", sourceURL: "https://github.com/robertz/bx-feeds", downloads: 0, installs: 21, hits: 286,
+				createdDate: "2026-11-24T21:35:31-06:00", latestVersion: { version: "0.5.1", installs: 16 },
+				user: { fullName: "Robert Zehnder", username: "robertz", avatarLink: "//www.gravatar.com/avatar.php?gravatar_id=abc&s=80" }
+			}
+		} ) )
+		api.on( "/forgebox/api/v1/entry/missing", ( headers ) => json( { error: true, messages: [ "Entry not found" ], data: {} } ) )
+		api.on( "/api/v1/statuses/111", ( headers ) => json( {
+			id: "111", created_at: "2026-11-30T12:00:00.000Z", sensitive: false, spoiler_text: "", replies_count: 2, reblogs_count: 3, favourites_count: 4,
+			content: "<p>Shipped bx-feeds.</p><p>Go &amp; try it</p>", reblog: javacast( "null", "" ),
+			account: { username: "ada", acct: "ada", display_name: "Ada", url: "https://social.example/@ada", avatar: "https://social.example/ada.png" },
+			media_attachments: [ { type: "image", preview_url: "https://social.example/media/1.png" } ]
+		} ) )
+		api.on( "/api/v1/statuses/222", ( headers ) => json( {
+			id: "222", created_at: "2026-11-30T12:00:00.000Z", sensitive: true, spoiler_text: "spoilers", content: "<p>The butler did it</p>",
+			account: { username: "bob", acct: "bob@elsewhere.example", display_name: "", url: "https://elsewhere.example/@bob", avatar: "https://elsewhere.example/bob.png" },
+			media_attachments: [ { type: "image", preview_url: "https://social.example/media/2.png" } ]
+		} ) )
+		api.on( "/bsky/xrpc/com.atproto.identity.resolveHandle", ( headers ) => json( { did: "did:plc:abc123" } ) )
+		api.on( "/bsky/xrpc/app.bsky.feed.getPosts", ( headers ) => json( {
+			posts: [ {
+				uri: "at://did:plc:abc123/app.bsky.feed.post/3l6oveex3ii2l", likeCount: 10, repostCount: 2, replyCount: 1, quoteCount: 0, labels: [],
+				author: { did: "did:plc:abc123", handle: "ada.bsky.social", displayName: "Ada", avatar: "https://cdn.bsky.app/ada.jpg" },
+				record: { text: "Hello from the Atmosphere", createdAt: "2026-11-29T10:00:00.000Z" },
+				embed: { "$type": "app.bsky.embed.images##view", images: [ { thumb: "https://cdn.bsky.app/thumb.jpg", fullsize: "https://cdn.bsky.app/full.jpg", alt: "" } ] }
+			} ]
+		} ) )
+		api.on( "/reddit/comments/abc12.json", ( headers ) => json( [
+			{ kind: "Listing", data: { children: [ { kind: "t3", data: {
+				title: "BoxLang 2.0 is out", selftext: "Discuss.#char( 10 )##char( 10 )#What's new?", author: "ada", subreddit_name_prefixed: "r/boxlang",
+				score: 42, num_comments: 7, created_utc: 1764460800, over_18: false, spoiler: false, is_self: true, url: "https://www.reddit.com/r/boxlang/comments/abc12/",
+				thumbnail: "self", preview: { images: [ { source: { url: "https://preview.redd.it/x.png?auto=webp&s=1" } } ] }
+			} } ] } },
+			{ kind: "Listing", data: { children: [] } }
+		] ) )
+		api.on( "/reddit/comments/nsfw1.json", ( headers ) => json( [
+			{ kind: "Listing", data: { children: [ { kind: "t3", data: {
+				title: "Hidden", selftext: "", author: "x", subreddit_name_prefixed: "r/x", score: 1, num_comments: 0, created_utc: 1764460800,
+				over_18: true, is_self: false, url: "https://example.com/", thumbnail: "nsfw", preview: { images: [ { source: { url: "https://preview.redd.it/n.png" } } ] }
+			} } ] } }
+		] ) )
+		api.on( "/wiki/api/rest_v1/page/summary/Open_Graph_protocol", ( headers ) => json( {
+			type: "standard", title: "Open Graph protocol", description: "Metadata protocol",
+			extract: "The Open Graph protocol is a set of metadata tags.", thumbnail: { source: "https://upload.wikimedia.org/og.png", width: 320, height: 200 }
+		} ) )
+		api.on( "/wiki/api/rest_v1/page/summary/AC/DC", ( headers ) => json( { type: "standard", title: "AC/DC", extract: "Australian rock band." } ) )
+	}
+
+	function afterAll() {
+		api.stop()
+	}
+
+	function run() {
+
+		describe( "providers", () => {
+
+			it( "YouTube: reads the oEmbed endpoint for any of its address shapes", () => {
+				for ( var address in [ "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10", "https://youtu.be/dQw4w9WgXcQ", "https://m.youtube.com/shorts/dQw4w9WgXcQ", "https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ" ] ) {
+					var card = unfurl( address, options )
+					expect( card.source ).toBe( "youtube" )
+					expect( card.details ).toBe( { kind: "video", id: "dQw4w9WgXcQ" } )
+				}
+				var card = unfurl( "https://youtu.be/dQw4w9WgXcQ", options )
+				expect( card.title ).toBe( "A talk" )
+				expect( card.author ).toBe( { name: "BoxLang", url: "https://www.youtube.com/@boxlang" } )
+				expect( card.image ).toBe( "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" )
+				expect( card.embed.html ).toInclude( "youtube.com/embed/" )
+				expect( card.embed.thumbnailWidth ).toBe( 480 )
+				expect( card.siteName ).toBe( "YouTube" )
+				expect( api.hits( "/youtube/oembed" ).last().query ).toInclude( "url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ" )
+			} )
+
+			it( "Vimeo: reads the oEmbed endpoint, with the description, duration and upload date", () => {
+				var card = unfurl( "https://vimeo.com/channels/staffpicks/76979871", options )
+				expect( card.source ).toBe( "vimeo" )
+				expect( card.description ).toBe( "Rebuilt." )
+				expect( card.publishedAt ).toBe( "2013-10-15 14:08:29" )
+				expect( card.details ).toBe( { kind: "video", id: "76979871", duration: 62 } )
+			} )
+
+			it( "npm: reads the registry and the weekly downloads", () => {
+				var card = unfurl( "https://www.npmjs.com/package/express", options )
+				expect( card.source ).toBe( "npm" )
+				expect( card.title ).toBe( "express@5.3.0" )
+				expect( card.author.name ).toBe( "TJ Holowaychuk" )
+				expect( card.details.license ).toBe( "MIT" )
+				expect( card.details.repository ).toBe( "https://github.com/expressjs/express" )
+				expect( card.details.weeklyDownloads ).toBe( 198912592 )
+			} )
+
+			it( "npm: handles a scoped package at a version, and a missing download count", () => {
+				var card = unfurl( "https://www.npmjs.com/package/@scope/thing/v/1.2.3", options )
+				expect( card.title ).toBe( "@scope/thing@1.2.3" )
+				expect( card.author.name ).toBe( "Ada Lovelace" )
+				expect( card.details.weeklyDownloads ).toBe( -1 )
+			} )
+
+			it( "ForgeBox: reads the entry, with the author's avatar made https", () => {
+				var card = unfurl( "https://www.forgebox.io/view/bx-feeds", options )
+				expect( card.source ).toBe( "forgebox" )
+				expect( card.title ).toBe( "BxFeeds" )
+				expect( card.description ).toInclude( "RSS, Atom" )
+				expect( card.image ).toBe( "https://www.gravatar.com/avatar.php?gravatar_id=abc&s=80" )
+				expect( card.author.name ).toBe( "Robert Zehnder" )
+				expect( card.details.version ).toBe( "0.5.1" )
+				expect( card.details.installs ).toBe( 21 )
+				expect( card.details.packageType ).toBe( "BoxLang Modules" )
+			} )
+
+			it( "Mastodon: reads the post from its own server, as text, with its first image", () => {
+				var card = unfurl( api.at( "/@ada/111" ), options )
+				expect( card.source ).toBe( "mastodon" )
+				expect( card.title ).toBe( "Ada (@ada)" )
+				expect( card.description ).toBe( "Shipped bx-feeds. Go & try it" )
+				expect( card.image ).toBe( "https://social.example/media/1.png" )
+				expect( card.details.boosts ).toBe( 3 )
+				expect( card.details.sensitive ).toBeFalse()
+			} )
+
+			it( "Mastodon: keeps a post behind a content warning out of the card", () => {
+				var card = unfurl( api.at( "/@bob@elsewhere.example/222" ), options )
+				expect( card.title ).toBe( "bob (@bob@elsewhere.example)" )
+				expect( card.description ).toBe( "CW: spoilers" )
+				expect( card.description ).notToInclude( "butler" )
+				expect( card.image ).toBe( "https://elsewhere.example/bob.png" )
+				expect( card.details.contentWarning ).toBe( "spoilers" )
+			} )
+
+			it( "Bluesky: resolves the handle, reads the post and its first image", () => {
+				var card = unfurl( "https://bsky.app/profile/ada.bsky.social/post/3l6oveex3ii2l", options )
+				expect( card.source ).toBe( "bluesky" )
+				expect( card.title ).toBe( "Ada (@ada.bsky.social)" )
+				expect( card.description ).toBe( "Hello from the Atmosphere" )
+				expect( card.image ).toBe( "https://cdn.bsky.app/thumb.jpg" )
+				expect( card.details.did ).toBe( "did:plc:abc123" )
+				expect( card.details.likes ).toBe( 10 )
+				expect( api.hits( "/bsky/xrpc/app.bsky.feed.getPosts" ).last().query ).toInclude( "at%3A%2F%2Fdid%3Aplc%3Aabc123%2Fapp.bsky.feed.post%2F3l6oveex3ii2l" )
+			} )
+
+			it( "Bluesky: skips resolving when the address already has a DID", () => {
+				var before = api.hits( "/bsky/xrpc/com.atproto.identity.resolveHandle" ).len()
+				unfurl( "https://bsky.app/profile/did:plc:abc123/post/3l6oveex3ii2l", options )
+				expect( api.hits( "/bsky/xrpc/com.atproto.identity.resolveHandle" ).len() ).toBe( before )
+			} )
+
+			it( "Reddit: reads the post from its .json view", () => {
+				var card = unfurl( "https://old.reddit.com/r/boxlang/comments/abc12/boxlang_20_is_out/", options )
+				expect( card.source ).toBe( "reddit" )
+				expect( card.title ).toBe( "BoxLang 2.0 is out" )
+				expect( card.description ).toBe( "Discuss. What's new?" )
+				expect( card.image ).toBe( "https://preview.redd.it/x.png?auto=webp&s=1" )
+				expect( card.siteName ).toBe( "Reddit - r/boxlang" )
+				expect( card.publishedAt ).toBe( "2025-11-30T00:00:00Z" )
+				expect( card.details.comments ).toBe( 7 )
+				expect( card.details.link ).toBe( "" )
+				expect( api.hits( "/reddit/comments/abc12.json" ).last().query ).toInclude( "raw_json=1" )
+				expect( unfurl( "https://redd.it/abc12", options ).source ).toBe( "reddit" )
+			} )
+
+			it( "Reddit: shows no image for an NSFW post", () => {
+				var card = unfurl( "https://www.reddit.com/r/x/comments/nsfw1/", options )
+				expect( card.image ).toBe( "" )
+				expect( card.details.nsfw ).toBeTrue()
+				expect( card.details.link ).toBe( "https://example.com/" )
+			} )
+
+			it( "Wikipedia: reads the summary, a slash in the title kept in one segment", () => {
+				var card = unfurl( "https://en.m.wikipedia.org/wiki/Open_Graph_protocol##History", options )
+				expect( card.source ).toBe( "wikipedia" )
+				expect( card.description ).toBe( "The Open Graph protocol is a set of metadata tags." )
+				expect( card.image ).toBe( "https://upload.wikimedia.org/og.png" )
+				expect( card.details.shortDescription ).toBe( "Metadata protocol" )
+				expect( unfurl( "https://en.wikipedia.org/wiki/AC/DC", options ).title ).toBe( "AC/DC" )
+			} )
+
+			it( "falls back to the page when a provider's API doesn't answer", () => {
+				api.on( "/@ada/999", ( headers ) => { return { status: 200, headers: { "Content-Type": "text/html" }, body: "<title>Not Mastodon</title>" } } )
+				var card = unfurl( api.at( "/@ada/999" ), options )
+				expect( card.source ).toBe( "page" )
+				expect( card.title ).toBe( "Not Mastodon" )
+				// an API that answers "not found" is no card, so the page would be read
+				var config = { endpoints: options.endpoints }
+				var fetcher = new bxModules.bxUnfurl.models.SafeFetch( { timeoutSeconds: 2, userAgent: "t", maxRedirects: 5, allowPrivateAddresses: true } )
+				expect( new bxModules.bxUnfurl.models.providers.ForgeBox().card( { slug: "missing" }, fetcher, config ) ).toBeEmpty()
+			} )
+
+			describe( "address matching", () => {
+
+				it( "each provider takes only its own addresses", () => {
+					var cases = {
+						YouTube   : { yes: [ "https://youtube.com/live/dQw4w9WgXcQ", "https://www.youtube.com/embed/dQw4w9WgXcQ" ], no: [ "https://www.youtube.com/@boxlang", "https://www.youtube.com/watch?v=short" ] },
+						Vimeo     : { yes: [ "https://player.vimeo.com/video/76979871", "https://vimeo.com/76979871?share=copy" ], no: [ "https://vimeo.com/staff" ] },
+						Npm       : { yes: [ "https://npmjs.com/package/left-pad" ], no: [ "https://www.npmjs.com/search?q=x", "https://www.npmjs.com/~ada" ] },
+						ForgeBox  : { yes: [ "https://forgebox.io/view/coldbox/version/8.0.0" ], no: [ "https://forgebox.io/type/modules" ] },
+						Mastodon  : { yes: [ "https://hachyderm.io/@ada/1234567890" ], no: [ "https://hachyderm.io/@ada", "https://example.com/@ada/notanumber" ] },
+						Bluesky   : { yes: [ "https://bsky.app/profile/ada.dev/post/3kabc" ], no: [ "https://bsky.app/profile/ada.dev" ] },
+						Reddit    : { yes: [ "https://np.reddit.com/r/x/comments/1ab2cd/" ], no: [ "https://www.reddit.com/r/x/", "https://www.reddit.com/user/ada" ] },
+						Wikipedia : { yes: [ "https://de.wikipedia.org/wiki/Berlin" ], no: [ "https://www.wikipedia.org/", "https://en.wikipedia.org/w/index.php?title=X" ] }
+					}
+					for ( var name in cases ) {
+						var provider = new "bxModules.bxUnfurl.models.providers.#name#"()
+						for ( var address in cases[ name ].yes ) {
+							expect( provider.target( address ) ).notToBeEmpty( "#name# should take #address#" )
+						}
+						for ( var address in cases[ name ].no ) {
+							expect( provider.target( address ) ).toBeEmpty( "#name# should leave #address#" )
+						}
+					}
+				} )
+
+			} )
+
+		} )
+
+	}
+
+}

@@ -1,0 +1,15 @@
+/**
+ * Reads link-preview metadata from HTML you already have.
+ * input: the page as a string or as bytes. baseUrl: the page's address, so
+ * relative image and link addresses come back absolute.
+ *
+ *   card = unfurlHtml( html, "https://example.com/article" )
+ */
+@BoxBIF
+class {
+
+	function invoke( required input, string baseUrl = "" ) {
+		return new bxModules.bxUnfurl.models.MetaParser().parse( arguments.input, arguments.baseUrl )
+	}
+
+}

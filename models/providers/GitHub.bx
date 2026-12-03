@@ -1,0 +1,105 @@
+/**
+ * github.com repositories, issues and pull requests, from GitHub's API.
+ * details is one of
+ *   { kind: "repo", fullName, description, language, stars, forks, openIssues, pushedAt, archived }
+ *   { kind: "issue"|"pull", repo, number, state, author, comments, createdAt, labels: [ { name, color } ],
+ *     and for a pull request additions, deletions, changedFiles }
+ * where state is open, closed, notPlanned, draft or merged. The image is the
+ * owner's or author's avatar. Uses config.githubToken when set (60 calls an
+ * hour without one, 5000 with).
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "github"
+	}
+
+	/** { kind: repo|issue|pull, owner, repo, number } */
+	struct function target( required string address ) {
+		var found = reFindNoCase(
+			"^https?://(?:www\.)?github\.com/([a-z0-9-]+)/([a-z0-9._-]+?)(?:\.git)?(?:/(issues|pull)/([0-9]+)(?:/[a-z]+)?)?/?(?:[?##].*)?$",
+			arguments.address, 1, true
+		)
+		if ( !found.pos[ 1 ] || found.match[ 3 ] == "." || found.match[ 3 ] == ".." ) {
+			return {}
+		}
+		return {
+			kind   : found.match[ 4 ] == "" ? "repo" : found.match[ 4 ] == "pull" ? "pull" : "issue",
+			owner  : found.match[ 2 ],
+			repo   : found.match[ 3 ],
+			number : found.match[ 5 ]
+		}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		var t = arguments.target
+		var api = endpoint( arguments.config, "github" ) & "/repos/#t.owner#/#t.repo#"
+		var headers = len( arguments.config.githubToken ?: "" ) ? { "Authorization": "Bearer #arguments.config.githubToken#" } : {}
+		var result = partial()
+		result.siteName = "GitHub"
+		try {
+			if ( t.kind == "repo" ) {
+				var repo = getJson( arguments.fetcher, api, headers )
+				result.title       = repo.full_name
+				result.description = repo.description ?: ""
+				result.image       = httpOnly( repo.owner.avatar_url ?: "" )
+				result.type        = "repository"
+				result.author      = { name: repo.owner.login ?: "", url: httpOnly( repo.owner.html_url ?: "" ) }
+				result.details     = {
+					kind        : "repo",
+					fullName    : repo.full_name,
+					description : repo.description ?: "",
+					language    : repo.language ?: "",
+					stars       : repo.stargazers_count ?: 0,
+					forks       : repo.forks_count ?: 0,
+					openIssues  : repo.open_issues_count ?: 0,
+					pushedAt    : repo.pushed_at ?: "",
+					archived    : repo.archived ?: false
+				}
+				return result
+			}
+			var isPull = t.kind == "pull"
+			var item = getJson( arguments.fetcher, api & ( isPull ? "/pulls/" : "/issues/" ) & t.number, headers )
+			// an /issues/ address for a pull request: GitHub's own page redirects to it
+			if ( !isPull && item.keyExists( "pull_request" ) ) {
+				item = getJson( arguments.fetcher, api & "/pulls/" & t.number, headers )
+				isPull = true
+			}
+			var state = item.state ?: "open"
+			if ( isPull && len( item.merged_at ?: "" ) ) {
+				state = "merged"
+			} else if ( isPull && state == "open" && ( item.draft ?: false ) ) {
+				state = "draft"
+			} else if ( state == "closed" && ( item.state_reason ?: "" ) == "not_planned" ) {
+				state = "notPlanned"
+			}
+			var labels = item.labels ?: []
+			var details = {
+				kind      : isPull ? "pull" : "issue",
+				repo      : "#t.owner#/#t.repo#",
+				number    : item.number,
+				state     : state,
+				author    : item.user.login ?: "",
+				comments  : ( item.comments ?: 0 ) + ( item.review_comments ?: 0 ),
+				createdAt : item.created_at ?: "",
+				labels    : labels.len() ? labels.slice( 1, min( 4, labels.len() ) ).map( ( label ) => { return { name: label.name ?: "", color: label.color ?: "" } } ) : []
+			}
+			if ( isPull ) {
+				details.additions    = item.additions ?: 0
+				details.deletions    = item.deletions ?: 0
+				details.changedFiles = item.changed_files ?: 0
+			}
+			result.title       = item.title ?: ""
+			result.description = trim( reReplace( item.body ?: "", "\s+", " ", "all" ) )
+			result.image       = httpOnly( item.user.avatar_url ?: "" )
+			result.type        = isPull ? "pull request" : "issue"
+			result.author      = { name: item.user.login ?: "", url: httpOnly( item.user.html_url ?: "" ) }
+			result.publishedAt = item.created_at ?: ""
+			result.details     = details
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+}

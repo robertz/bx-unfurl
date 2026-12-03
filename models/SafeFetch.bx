@@ -1,0 +1,152 @@
+/**
+ * Fetches pages from addresses people supply, refusing anything on an
+ * internal network so a pasted link can't make the server probe its own.
+ * Every redirect hop is checked.
+ *
+ * The check resolves the host and the request resolves it again, but both
+ * lookups come from the JVM's DNS cache, which keeps an answer for 30 seconds
+ * by default (sun.net.inetaddr.ttl: don't set it to 0). A name that answers a
+ * public address and then an internal one (DNS rebinding) still connects to
+ * the address that was checked.
+ *
+ * Ported from dt-next's services/SafeFetch.bx.
+ */
+class {
+
+	property name="settings";
+
+	/** settings: { timeoutSeconds, userAgent, maxRedirects, allowPrivateAddresses } */
+	function init( required struct settings ) {
+		variables.settings = arguments.settings
+		return this
+	}
+
+	/**
+	 * { url, bytes, contentType }: at most maxBytes of the answer at address
+	 * (after redirects). Throws Unfurl.Refused for an address it won't
+	 * fetch, Unfurl.RateLimited for a 429 (extendedInfo: Retry-After's
+	 * seconds, when it gives a number), Unfurl.FetchError otherwise.
+	 *
+	 * headers go only to the address asked for, never on to wherever it
+	 * redirects (an API token stays with its API).
+	 */
+	struct function get( required string address, required numeric maxBytes, string accept = "*/*", struct headers = {} ) {
+		var timeout = createObject( "java", "java.time.Duration" ).ofSeconds( variables.settings.timeoutSeconds )
+		var client = createObject( "java", "java.net.http.HttpClient" ).newBuilder()
+			.followRedirects( createObject( "java", "java.net.http.HttpClient$Redirect" ).NEVER )
+			.connectTimeout( timeout )
+			.build()
+		var current = arguments.address
+		for ( var hop = 0; hop <= variables.settings.maxRedirects; hop++ ) {
+			requireSafe( current )
+			var httpRequest = createObject( "java", "java.net.http.HttpRequest" )
+				.newBuilder( createObject( "java", "java.net.URI" ).init( current ) )
+				.timeout( timeout )
+				.header( "User-Agent", variables.settings.userAgent )
+				.header( "Accept", arguments.accept )
+			if ( hop == 0 ) {
+				for ( var name in arguments.headers ) {
+					httpRequest.header( name, arguments.headers[ name ] )
+				}
+			}
+			httpRequest = httpRequest.GET().build()
+			var response = {}
+			try {
+				response = client.send( httpRequest, createObject( "java", "java.net.http.HttpResponse$BodyHandlers" ).ofInputStream() )
+			} catch ( any e ) {
+				throw( type = "Unfurl.FetchError", message = e.message )
+			}
+			var status = response.statusCode()
+			if ( status >= 300 && status < 400 ) {
+				response.body().close()
+				var location = response.headers().firstValue( "location" ).orElse( "" )
+				if ( !len( location ) ) {
+					throw( type = "Unfurl.FetchError", message = "redirect without a location" )
+				}
+				current = createObject( "java", "java.net.URI" ).init( current ).resolve( location ).toString()
+				continue
+			}
+			if ( status == 429 ) {
+				response.body().close()
+				var wait = response.headers().firstValue( "retry-after" ).orElse( "" )
+				throw( type = "Unfurl.RateLimited", message = "HTTP 429", extendedInfo = isNumeric( wait ) ? wait : "" )
+			}
+			if ( status >= 400 ) {
+				response.body().close()
+				throw( type = "Unfurl.FetchError", message = "HTTP #status#" )
+			}
+			var input = response.body()
+			try {
+				var bytes = input.readNBytes( arguments.maxBytes )
+			} finally {
+				input.close()
+			}
+			return { url: current, bytes: bytes, contentType: response.headers().firstValue( "content-type" ).orElse( "" ) }
+		}
+		throw( type = "Unfurl.FetchError", message = "too many redirects" )
+	}
+
+	/** Throws Unfurl.Refused unless the address is http(s) and every address its host resolves to is public. */
+	void function requireSafe( required string address ) {
+		if ( !reFindNoCase( "^https?://", arguments.address ) ) {
+			throw( type = "Unfurl.Refused", message = "not http(s)" )
+		}
+		if ( variables.settings.allowPrivateAddresses ?: false ) {
+			return
+		}
+		var host = ""
+		try {
+			host = createObject( "java", "java.net.URI" ).init( arguments.address ).getHost()
+		} catch ( any e ) {
+			throw( type = "Unfurl.Refused", message = "not an address" )
+		}
+		if ( isNull( host ) || !len( host ) ) {
+			throw( type = "Unfurl.Refused", message = "no host" )
+		}
+		var found = []
+		try {
+			found = createObject( "java", "java.net.InetAddress" ).getAllByName( host )
+		} catch ( any e ) {
+			throw( type = "Unfurl.FetchError", message = "#host# doesn't resolve" )
+		}
+		for ( var addr in found ) {
+			if ( isInternal( addr ) ) {
+				throw( type = "Unfurl.Refused", message = "#host# is an internal address" )
+			}
+		}
+	}
+
+	/**
+	 * Loopback, link-local (cloud metadata lives at 169.254.169.254), private
+	 * and wildcard addresses, multicast, and the ranges Java has no test for:
+	 * 0.0.0.0/8, carrier-grade NAT and Tailscale (100.64/10), 192.0.0.0/24,
+	 * benchmarking (198.18/15), reserved (240/4), IPv6 unique-local (fc00::/7),
+	 * and IPv4 inside NAT64 (64:ff9b::/96).
+	 */
+	boolean function isInternal( required addr ) {
+		if ( arguments.addr.isLoopbackAddress() || arguments.addr.isLinkLocalAddress() || arguments.addr.isSiteLocalAddress()
+			|| arguments.addr.isAnyLocalAddress() || arguments.addr.isMulticastAddress() ) {
+			return true
+		}
+		var raw = arguments.addr.getAddress()
+		var b = []
+		for ( var i = 1; i <= arrayLen( raw ); i++ ) {
+			b.append( bitAnd( raw[ i ], 255 ) )
+		}
+		if ( b.len() == 16 ) {
+			if ( bitAnd( b[ 1 ], 254 ) == 252 ) {
+				return true
+			}
+			if ( b[ 1 ] == 0 && b[ 2 ] == 100 && b[ 3 ] == 255 && b[ 4 ] == 155 && b[ 5 ] + b[ 6 ] + b[ 7 ] + b[ 8 ] + b[ 9 ] + b[ 10 ] + b[ 11 ] + b[ 12 ] == 0 ) {
+				return isInternal( createObject( "java", "java.net.InetAddress" ).getByName( "#b[ 13 ]#.#b[ 14 ]#.#b[ 15 ]#.#b[ 16 ]#" ) )
+			}
+			return false
+		}
+		return b[ 1 ] == 0
+			|| ( b[ 1 ] == 100 && b[ 2 ] >= 64 && b[ 2 ] <= 127 )
+			|| ( b[ 1 ] == 192 && b[ 2 ] == 0 && b[ 3 ] == 0 )
+			|| ( b[ 1 ] == 198 && ( b[ 2 ] == 18 || b[ 2 ] == 19 ) )
+			|| b[ 1 ] >= 240
+	}
+
+}

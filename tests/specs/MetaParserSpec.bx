@@ -1,0 +1,136 @@
+/** MetaParser: Open Graph, Twitter and plain-HTML metadata from a page. */
+class extends="testbox.system.BaseSpec" {
+
+	function resource( required string name ) {
+		return getDirectoryFromPath( getCurrentTemplatePath() ) & "../resources/" & arguments.name
+	}
+
+	function beforeAll() {
+		variables.parser = new bxModules.bxUnfurl.models.MetaParser()
+	}
+
+	function run() {
+
+		describe( "MetaParser", () => {
+
+			describe( "a page with a full set of tags", () => {
+
+				beforeEach( () => {
+					variables.card = parser.parse( fileRead( resource( "article.html" ) ), "https://news.example/articles/the-article" )
+				} )
+
+				it( "reads the text fields from Open Graph before <title> and the description", () => {
+					expect( card.title ).toBe( "The Article" )
+					expect( card.description ).toBe( "What it says" )
+					expect( card.siteName ).toBe( "Example News" )
+					expect( card.type ).toBe( "article" )
+					expect( card.locale ).toBe( "en_US" )
+				} )
+
+				it( "uses og:url as the url, and keeps the canonical link apart, absolute", () => {
+					expect( card.url ).toBe( "https://news.example/articles/the-article?utm=og" )
+					expect( card.canonical ).toBe( "https://news.example/articles/the-article" )
+				} )
+
+				it( "groups each og:image with the properties that follow it, addresses absolute", () => {
+					expect( card.images.len() ).toBe( 2 )
+					expect( card.images[ 1 ] ).toBe( {
+						url: "https://news.example/cover.jpg", secureUrl: "https://news.example/cover.jpg",
+						type: "image/jpeg", width: 1200, height: 630, alt: "A cover"
+					} )
+					expect( card.images[ 2 ].url ).toBe( "https://news.example/articles/images/second%20one.png" )
+					expect( card.images[ 2 ].width ).toBe( 0 )
+					expect( card.image ).toBe( "https://news.example/cover.jpg" )
+				} )
+
+				it( "reads og:video and og:audio the same way", () => {
+					expect( card.videos ).toBe( [ { url: "https://news.example/clip.mp4", secureUrl: "", type: "video/mp4", width: 640, height: 0 } ] )
+					expect( card.audios ).toBe( [ { url: "https://news.example/clip.mp3", secureUrl: "", type: "" } ] )
+				} )
+
+				it( "reads the Twitter card fields", () => {
+					expect( card.twitter ).toBe( { card: "summary_large_image", site: "@examplenews", creator: "@ada" } )
+				} )
+
+				it( "prefers rel=icon over an apple-touch-icon", () => {
+					expect( card.favicon ).toBe( "https://news.example/favicon.ico" )
+				} )
+
+				it( "keeps every Open Graph-family tag in tags, repeats included, and nothing else", () => {
+					expect( card.tags[ "article:tag" ] ).toBe( [ "one", "two" ] )
+					expect( card.tags[ "og:image" ].len() ).toBe( 2 )
+					expect( card.tags[ "twitter:site" ] ).toBe( [ "@examplenews" ] )
+					expect( card.tags.keyExists( "viewport" ) ).toBeFalse()
+					expect( card.tags.keyExists( "description" ) ).toBeFalse()
+				} )
+
+			} )
+
+			it( "falls back to Twitter tags, then <title> and <meta name=description>", () => {
+				var twitter = parser.parse( '<head><title>T</title><meta name="twitter:title" content="Tw"><meta name="twitter:description" content="TwD"><meta name="twitter:image" content="/tw.png"><meta name="twitter:image:alt" content="alt"></head>', "https://t.example/a/b" )
+				expect( twitter.title ).toBe( "Tw" )
+				expect( twitter.description ).toBe( "TwD" )
+				expect( twitter.image ).toBe( "https://t.example/tw.png" )
+				expect( twitter.images[ 1 ].alt ).toBe( "alt" )
+
+				var plain = parser.parse( '<head><title> Just a title </title><meta name="Description" content="Plain"></head>', "https://t.example/" )
+				expect( plain.title ).toBe( "Just a title" )
+				expect( plain.description ).toBe( "Plain" )
+				expect( plain.image ).toBe( "" )
+				expect( plain.url ).toBe( "https://t.example/" )
+			} )
+
+			it( "uses link rel=image_src when there's no og or twitter image", () => {
+				expect( parser.parse( '<link rel="image_src" href="pic.gif">', "https://t.example/x/" ).image ).toBe( "https://t.example/x/pic.gif" )
+			} )
+
+			it( "resolves against a base with no path", () => {
+				expect( parser.parse( '<meta property="og:image" content="cover.jpg">', "https://t.example" ).image ).toBe( "https://t.example/cover.jpg" )
+			} )
+
+			it( "drops addresses that aren't http(s)", () => {
+				var card = parser.parse( '<meta property="og:image" content="javascript:alert(1)"><meta property="og:url" content="data:text/html,x"><link rel="icon" href="file:///etc/passwd">', "https://t.example/" )
+				expect( card.images ).toBeEmpty()
+				expect( card.url ).toBe( "https://t.example/" )
+				expect( card.favicon ).toBe( "" )
+			} )
+
+			it( "treats og:image:url after og:image with the same address as one image", () => {
+				var card = parser.parse( '<meta property="og:image" content="https://t.example/a.png"><meta property="og:image:url" content="https://t.example/a.png"><meta property="og:image:width" content="10">', "" )
+				expect( card.images.len() ).toBe( 1 )
+				expect( card.images[ 1 ].width ).toBe( 10 )
+			} )
+
+			it( "reads bytes in the charset given, or the one the page declares", () => {
+				var latin1 = '<meta property="og:title" content="Caf#char( 233 )#">'
+				expect( parser.parse( latin1.getBytes( "ISO-8859-1" ), "", "ISO-8859-1" ).title ).toBe( "Caf#char( 233 )#" )
+				var declared = '<meta charset="ISO-8859-1"><meta property="og:title" content="Caf#char( 233 )#">'
+				expect( parser.parse( declared.getBytes( "ISO-8859-1" ) ).title ).toBe( "Caf#char( 233 )#" )
+				expect( parser.parse( latin1.getBytes( "UTF-8" ), "", "no-such-charset" ).title ).toBe( "Caf#char( 233 )#" )
+				var equiv = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><meta property="og:title" content="Caf#char( 233 )#">'
+				expect( parser.parse( equiv.getBytes( "windows-1252" ) ).title ).toBe( "Caf#char( 233 )#" )
+			} )
+
+			it( "lets a BOM win over the Content-Type, and drops it", () => {
+				var page = '<title>Caf#char( 233 )#</title>'
+				var withBom = createObject( "java", "java.io.ByteArrayOutputStream" ).init()
+				withBom.write( javacast( "int", 239 ) )
+				withBom.write( javacast( "int", 187 ) )
+				withBom.write( javacast( "int", 191 ) )
+				withBom.write( page.getBytes( "UTF-8" ) )
+				expect( parser.parse( withBom.toByteArray(), "", "ISO-8859-1" ).title ).toBe( "Caf#char( 233 )#" )
+			} )
+
+			it( "returns the blank shape for a page with nothing in it", () => {
+				var card = parser.parse( "", "https://t.example/" )
+				expect( card.title ).toBe( "" )
+				expect( card.images ).toBeEmpty()
+				expect( card.tags ).toBeEmpty()
+				expect( card.twitter ).toBe( { card: "", site: "", creator: "" } )
+			} )
+
+		} )
+
+	}
+
+}

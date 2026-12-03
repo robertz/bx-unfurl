@@ -1,0 +1,77 @@
+/**
+ * Reddit posts, from Reddit's public .json view of the comments page. Reddit
+ * refuses or rate-limits many servers that ask without signing in, so expect
+ * this to fall back to the page now and then. An NSFW or spoiler post gets no image.
+ * details: { kind: "post", network: "reddit", subreddit, score, comments, link, nsfw, spoiler }
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "reddit"
+	}
+
+	/** { id } */
+	struct function target( required string address ) {
+		var patterns = [
+			"^https?://(?:(?:www|old|new|m|np)\.)?reddit\.com/r/[a-z0-9_]+/comments/([a-z0-9]+)",
+			"^https?://(?:(?:www|old|new|m)\.)?reddit\.com/comments/([a-z0-9]+)",
+			"^https?://redd\.it/([a-z0-9]+)/?(?:[?##].*)?$"
+		]
+		for ( var pattern in patterns ) {
+			var found = reFindNoCase( pattern, arguments.address, 1, true )
+			if ( found.pos[ 1 ] ) {
+				return { id: lcase( found.match[ 2 ] ) }
+			}
+		}
+		return {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		try {
+			// raw_json=1: no &amp; in the addresses; limit and depth keep the comments out of it
+			var answer = getJson( arguments.fetcher, endpoint( arguments.config, "reddit" ) & "/comments/#arguments.target.id#.json?raw_json=1&limit=1&depth=1" )
+			if ( !isArray( answer ) || !answer.len() ) {
+				return {}
+			}
+			var children = answer[ 1 ].data.children ?: []
+			if ( !children.len() ) {
+				return {}
+			}
+			var post = children[ 1 ].data
+			var hidden = ( post.over_18 ?: false ) || ( post.spoiler ?: false )
+			var image = ""
+			if ( !hidden ) {
+				var previews = post.preview.images ?: []
+				image = previews.len() ? httpOnly( previews[ 1 ].source.url ?: "" ) : httpOnly( post.thumbnail ?: "" )
+			}
+			var subreddit = post.subreddit_name_prefixed ?: ""
+			var result = partial()
+			result.title       = post.title ?: ""
+			result.description = trim( reReplace( post.selftext ?: "", "\s+", " ", "all" ) )
+			result.image       = image
+			result.siteName    = len( subreddit ) ? "Reddit - " & subreddit : "Reddit"
+			result.type        = "post"
+			result.author      = { name: post.author ?: "", url: len( post.author ?: "" ) ? "https://www.reddit.com/user/" & post.author : "" }
+			result.publishedAt = isNumeric( post.created_utc ?: "" ) ? isoFromEpoch( post.created_utc ) : ""
+			result.details     = {
+				kind      : "post",
+				network   : "reddit",
+				subreddit : subreddit,
+				score     : number( post.score ?: 0 ),
+				comments  : number( post.num_comments ?: 0 ),
+				// what a link post points at; "" for a text post
+				link      : ( post.is_self ?: true ) ? "" : httpOnly( post.url ?: "" ),
+				nsfw      : post.over_18 ?: false,
+				spoiler   : post.spoiler ?: false
+			}
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+	private string function isoFromEpoch( required numeric seconds ) {
+		return createObject( "java", "java.time.Instant" ).ofEpochSecond( javacast( "long", int( arguments.seconds ) ) ).toString()
+	}
+
+}

@@ -1,0 +1,16 @@
+/**
+ * Unfurls a link: fetches it (or asks its site's API) and returns its
+ * link-preview card. Any of the module's settings can be overridden in
+ * options (see the README's Settings table).
+ *
+ *   card = unfurl( "https://example.com/article" )
+ *   println( card.title & " - " & card.image )
+ */
+@BoxBIF
+class {
+
+	function invoke( required string targetUrl, struct options = {} ) {
+		return new bxModules.bxUnfurl.models.Unfurler().fetch( arguments.targetUrl, arguments.options )
+	}
+
+}

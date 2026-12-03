@@ -1,0 +1,65 @@
+/**
+ * npm packages, from the registry (the version page asked for, else latest)
+ * and the downloads API.
+ * details: { kind: "package", registry: "npm", name, version, description, license, homepage,
+ *            repository, weeklyDownloads } (weeklyDownloads -1 when the downloads API didn't answer)
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "npm"
+	}
+
+	/** { name, version } */
+	struct function target( required string address ) {
+		var found = reFindNoCase(
+			"^https?://(?:www\.)?npmjs\.com/package/((?:@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*)(?:/v/([^/?##]+))?/?(?:[?##].*)?$",
+			arguments.address, 1, true
+		)
+		return found.pos[ 1 ] ? { name: lcase( found.match[ 2 ] ), version: found.match[ 3 ] } : {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		var t = arguments.target
+		try {
+			var pkg = getJson( arguments.fetcher, endpoint( arguments.config, "npm" ) & "/" & t.name.replace( "/", "%2F" ) & "/" & ( len( t.version ) ? encode( t.version ) : "latest" ) )
+			if ( !isStruct( pkg ) || !len( pkg.name ?: "" ) ) {
+				return {}
+			}
+		} catch ( any e ) {
+			return {}
+		}
+		var downloads = -1
+		try {
+			var counted = getJson( arguments.fetcher, endpoint( arguments.config, "npmDownloads" ) & "/downloads/point/last-week/" & t.name )
+			downloads = isStruct( counted ) && isNumeric( counted.downloads ?: "" ) ? counted.downloads : -1
+		} catch ( any e ) {
+			// the card is still worth having without a count
+		}
+		var license = pkg.license ?: ""
+		var author = pkg.author ?: ""
+		var repository = pkg.repository ?: ""
+		repository = isSimpleValue( repository ) ? repository : ( repository.url ?: "" )
+		repository = reReplace( reReplace( repository, "^git\+", "" ), "\.git$", "" )
+
+		var result = partial()
+		result.title       = pkg.name & "@" & ( pkg.version ?: "" )
+		result.description = pkg.description ?: ""
+		result.siteName    = "npm"
+		result.type        = "package"
+		result.author      = { name: isSimpleValue( author ) ? reReplace( author, "\s*[<(].*$", "" ) : ( author.name ?: "" ), url: "" }
+		result.details     = {
+			kind            : "package",
+			registry        : "npm",
+			name            : pkg.name,
+			version         : pkg.version ?: "",
+			description     : pkg.description ?: "",
+			license         : isSimpleValue( license ) ? license : ( license.type ?: "" ),
+			homepage        : httpOnly( pkg.homepage ?: "" ),
+			repository      : httpOnly( repository ),
+			weeklyDownloads : downloads
+		}
+		return result
+	}
+
+}

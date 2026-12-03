@@ -1,0 +1,53 @@
+/**
+ * ForgeBox packages, from ForgeBox's API. The image is the author's avatar.
+ * details: { kind: "package", registry: "forgebox", name, title, version, packageType, installs,
+ *            downloads, hits, homepage, repository }
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	string function name() {
+		return "forgebox"
+	}
+
+	/** { slug } */
+	struct function target( required string address ) {
+		var found = reFindNoCase( "^https?://(?:www\.)?forgebox\.io/view/([a-z0-9._-]+)(?:/version/[^/?##]+)?/?(?:[?##].*)?$", arguments.address, 1, true )
+		return found.pos[ 1 ] ? { slug: found.match[ 2 ] } : {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		try {
+			var answer = getJson( arguments.fetcher, endpoint( arguments.config, "forgebox" ) & "/entry/" & encode( arguments.target.slug ) )
+			if ( !isStruct( answer ) || ( answer.error ?: true ) || !isStruct( answer.data ?: "" ) ) {
+				return {}
+			}
+			var entry = answer.data
+			var user = entry.user ?: {}
+			var result = partial()
+			result.title       = entry.title ?: entry.slug
+			result.description = entry.summary ?: ""
+			result.image       = httpOnly( user.avatarLink ?: "" )
+			result.siteName    = "ForgeBox"
+			result.type        = "package"
+			result.author      = { name: user.fullName ?: ( user.username ?: "" ), url: "" }
+			result.publishedAt = entry.createdDate ?: ""
+			result.details     = {
+				kind        : "package",
+				registry    : "forgebox",
+				name        : entry.slug ?: arguments.target.slug,
+				title       : entry.title ?: "",
+				version     : entry.latestVersion.version ?: "",
+				packageType : entry.typeName ?: "",
+				installs    : number( entry.installs ?: 0 ),
+				downloads   : number( entry.downloads ?: 0 ),
+				hits        : number( entry.hits ?: 0 ),
+				homepage    : httpOnly( entry.homeURL ?: "" ),
+				repository  : httpOnly( entry.sourceURL ?: "" )
+			}
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+}

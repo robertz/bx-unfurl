@@ -1,0 +1,254 @@
+/**
+ * Reads a page's link-preview metadata with jsoup (libs/): Open Graph, Twitter cards,
+ * and the plain-HTML fallbacks (<title>, <meta name="description">,
+ * <link rel="canonical">, icons). Grew out of dt-next's LinkPreview.fetchMeta().
+ *
+ * Every address in the result is absolute and http(s), or "".
+ */
+class {
+
+	static {
+		// meta tags kept in `tags`, by property/name prefix
+		PREFIXES = [ "og:", "twitter:", "article:", "book:", "profile:", "music:", "video:", "fb:" ]
+		// og:image, og:video and og:audio: the fields each structured entry can have
+		FIELDS = {
+			image : [ "url", "secureUrl", "type", "width", "height", "alt" ],
+			video : [ "url", "secureUrl", "type", "width", "height" ],
+			audio : [ "url", "secureUrl", "type" ]
+		}
+	}
+
+	/** The result's shape with nothing in it. */
+	struct function blank( string address = "" ) {
+		return {
+			url         : arguments.address,
+			canonical   : "",
+			type        : "",
+			title       : "",
+			description : "",
+			siteName    : "",
+			locale      : "",
+			image       : "",
+			images      : [],
+			videos      : [],
+			audios      : [],
+			favicon     : "",
+			twitter     : { card: "", site: "", creator: "" },
+			author      : { name: "", url: "" },
+			publishedAt : "",
+			// the page's oEmbed endpoint, from <link rel="alternate" type="application/json+oembed">
+			oembedUrl   : "",
+			// oEmbed's { type, html, width, height, providerName, providerUrl, thumbnailUrl, thumbnailWidth, thumbnailHeight }
+			embed       : {},
+			// a provider's own fields (see the providers in models/providers)
+			details     : {},
+			tags        : structNew( "ordered" )
+		}
+	}
+
+	/**
+	 * input: the page as a string or as bytes. Bytes are decoded by jsoup: by
+	 * their BOM, else charset (from the response's Content-Type), else the
+	 * page's own <meta charset>, else as UTF-8.
+	 */
+	struct function parse( required input, string baseUrl = "", string charset = "" ) {
+		if ( isBinary( arguments.input ) ? !arrayLen( arguments.input ) : !len( trim( toString( arguments.input ) ) ) ) {
+			return blank( arguments.baseUrl )
+		}
+		var doc  = toDocument( arguments.input, arguments.baseUrl, arguments.charset )
+		var base = arguments.baseUrl
+		var result = blank( arguments.baseUrl )
+		var lists = { image: [], video: [], audio: [] }
+
+		for ( var el in doc.select( "meta[content]" ) ) {
+			var key = lcase( trim( len( trim( el.attr( "property" ) ) ) ? el.attr( "property" ) : el.attr( "name" ) ) )
+			var value = trim( el.attr( "content" ) )
+			if ( !len( key ) || !len( value ) || !isKept( key ) ) {
+				continue
+			}
+			if ( !result.tags.keyExists( key ) ) {
+				result.tags[ key ] = []
+			}
+			result.tags[ key ].append( value )
+			addStructured( lists, key, value, base )
+		}
+
+		var tags = result.tags
+		var first = ( keys ) => {
+			for ( var k in keys ) {
+				if ( tags.keyExists( k ) ) {
+					return tags[ k ][ 1 ]
+				}
+			}
+			return ""
+		}
+
+		result.images = lists.image.filter( ( item ) => len( item.url ) )
+		result.videos = lists.video.filter( ( item ) => len( item.url ) )
+		result.audios = lists.audio.filter( ( item ) => len( item.url ) )
+		if ( !result.images.len() ) {
+			var fallback = absolute( first( [ "twitter:image", "twitter:image:src" ] ), base )
+			if ( !len( fallback ) ) {
+				var imageSrc = doc.selectFirst( "link[rel=image_src][href]" )
+				fallback = isNull( imageSrc ) ? "" : absolute( imageSrc.attr( "href" ), base )
+			}
+			if ( len( fallback ) ) {
+				var item = newItem( "image" )
+				item.url = fallback
+				item.alt = first( [ "twitter:image:alt" ] )
+				result.images.append( item )
+			}
+		}
+		result.image = result.images.len() ? result.images[ 1 ].url : ""
+
+		var canonical = doc.selectFirst( "link[rel=canonical][href]" )
+		result.canonical = isNull( canonical ) ? "" : absolute( canonical.attr( "href" ), base )
+		var ogUrl = absolute( first( [ "og:url" ] ), base )
+		result.url = len( ogUrl ) ? ogUrl : len( result.canonical ) ? result.canonical : arguments.baseUrl
+
+		result.title = first( [ "og:title", "twitter:title" ] )
+		if ( !len( result.title ) ) {
+			result.title = trim( doc.title() )
+		}
+		result.description = first( [ "og:description", "twitter:description" ] )
+		if ( !len( result.description ) ) {
+			var described = doc.selectFirst( "meta[name=description][content]" )
+			result.description = isNull( described ) ? "" : trim( described.attr( "content" ) )
+		}
+		result.type     = first( [ "og:type" ] )
+		result.siteName = first( [ "og:site_name" ] )
+		result.locale   = first( [ "og:locale" ] )
+		result.twitter  = {
+			card    : first( [ "twitter:card" ] ),
+			site    : first( [ "twitter:site" ] ),
+			creator : first( [ "twitter:creator" ] )
+		}
+		result.favicon = favicon( doc, base )
+		var namedAuthor = doc.selectFirst( "meta[name=author][content]" )
+		result.author = { name: isNull( namedAuthor ) ? "" : trim( namedAuthor.attr( "content" ) ), url: absolute( first( [ "article:author" ] ), base ) }
+		result.publishedAt = first( [ "article:published_time" ] )
+		var oembed = doc.selectFirst( "link[type=application/json+oembed][href]" )
+		result.oembedUrl = isNull( oembed ) ? "" : absolute( oembed.attr( "href" ), base )
+		return result
+	}
+
+	private function toDocument( required input, required string baseUrl, required string charset ) {
+		var jsoup = createObject( "java", "org.jsoup.Jsoup" )
+		if ( !isBinary( arguments.input ) ) {
+			return jsoup.parse( toString( arguments.input ), arguments.baseUrl )
+		}
+		if ( len( arguments.charset ) ) {
+			try {
+				return jsoup.parse( createObject( "java", "java.io.ByteArrayInputStream" ).init( arguments.input ), arguments.charset, arguments.baseUrl )
+			} catch ( any e ) {
+				// a charset Java doesn't know: let jsoup look in the page instead
+			}
+		}
+		// null charset: the page's BOM or <meta charset>, else UTF-8. Passed straight to Java, never
+		// through a BoxLang argument, which bx-compat-cfml would turn into an undefined variable.
+		return jsoup.parse( createObject( "java", "java.io.ByteArrayInputStream" ).init( arguments.input ), javacast( "null", "" ), arguments.baseUrl )
+	}
+
+	private boolean function isKept( required string key ) {
+		for ( var prefix in static.PREFIXES ) {
+			if ( left( arguments.key, len( prefix ) ) == prefix ) {
+				return true
+			}
+		}
+		return false
+	}
+
+	/**
+	 * og:image / og:video / og:audio are arrays: og:image (or og:image:url)
+	 * starts an entry, and og:image:width etc. that follow it belong to it.
+	 */
+	private void function addStructured( required struct lists, required string key, required string value, required string base ) {
+		var parts = listToArray( arguments.key, ":" )
+		if ( parts.len() < 2 || parts.len() > 3 || parts[ 1 ] != "og" || !arguments.lists.keyExists( parts[ 2 ] ) ) {
+			return
+		}
+		var kind  = parts[ 2 ]
+		var field = parts.len() == 3 ? parts[ 3 ] : "url"
+		if ( field == "secure_url" ) {
+			field = "secureUrl"
+		}
+		if ( !static.FIELDS[ kind ].findNoCase( field ) ) {
+			return
+		}
+		// arguments.lists[ kind ] throughout, not a local copy, so this works whether arrays are passed by reference or by value
+		var count = arguments.lists[ kind ].len()
+		if ( field == "url" ) {
+			var address = absolute( arguments.value, arguments.base )
+			if ( !len( address ) ) {
+				return
+			}
+			// og:image then og:image:url with the same address, or properties that came before their url
+			if ( count && ( !len( arguments.lists[ kind ][ count ].url ) || arguments.lists[ kind ][ count ].url == address ) ) {
+				arguments.lists[ kind ][ count ].url = address
+				return
+			}
+			var item = newItem( kind )
+			item.url = address
+			arguments.lists[ kind ].append( item )
+			return
+		}
+		if ( !count ) {
+			arguments.lists[ kind ].append( newItem( kind ) )
+			count = 1
+		}
+		if ( field == "secureUrl" ) {
+			arguments.lists[ kind ][ count ].secureUrl = absolute( arguments.value, arguments.base )
+		} else if ( field == "width" || field == "height" ) {
+			arguments.lists[ kind ][ count ][ field ] = isNumeric( arguments.value ) ? int( arguments.value ) : 0
+		} else {
+			arguments.lists[ kind ][ count ][ field ] = arguments.value
+		}
+	}
+
+	/** An empty og:image / og:video / og:audio entry: "" for text, 0 for an unknown width or height. */
+	private struct function newItem( required string kind ) {
+		var item = structNew( "ordered" )
+		for ( var field in static.FIELDS[ arguments.kind ] ) {
+			item[ field ] = field == "width" || field == "height" ? 0 : ""
+		}
+		return item
+	}
+
+	/** The page's icon: rel="icon" (or "shortcut icon"), else an apple-touch-icon; "" when it names none. */
+	private string function favicon( required doc, required string base ) {
+		var touch = ""
+		for ( var link in arguments.doc.select( "link[rel][href]" ) ) {
+			var rels = listToArray( lcase( link.attr( "rel" ) ), " " )
+			if ( rels.find( "icon" ) ) {
+				var found = absolute( link.attr( "href" ), arguments.base )
+				if ( len( found ) ) {
+					return found
+				}
+			}
+			if ( !len( touch ) && ( rels.find( "apple-touch-icon" ) || rels.find( "apple-touch-icon-precomposed" ) ) ) {
+				touch = absolute( link.attr( "href" ), arguments.base )
+			}
+		}
+		return touch
+	}
+
+	/** value made absolute against base; "" unless the result is http(s). */
+	private string function absolute( string value = "", string base = "" ) {
+		var cleaned = trim( arguments.value ).replace( " ", "%20", "all" )
+		if ( !len( cleaned ) ) {
+			return ""
+		}
+		var resolved = cleaned
+		if ( len( arguments.base ) ) {
+			try {
+				// java.net.URL, not URI.resolve(): URI turns ( "https://t.example", "a.jpg" ) into "https://t.examplea.jpg"
+				var context = createObject( "java", "java.net.URL" ).init( arguments.base )
+				resolved = createObject( "java", "java.net.URL" ).init( context, cleaned ).toString()
+			} catch ( any e ) {
+				return ""
+			}
+		}
+		return reFindNoCase( "^https?://", resolved ) ? resolved : ""
+	}
+
+}

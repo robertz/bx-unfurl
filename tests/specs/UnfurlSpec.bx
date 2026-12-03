@@ -1,0 +1,181 @@
+/** unfurl() end to end against a local server, GitHub's API included. */
+class extends="testbox.system.BaseSpec" {
+
+	function resource( required string name ) {
+		return getDirectoryFromPath( getCurrentTemplatePath() ) & "../resources/" & arguments.name
+	}
+
+	function beforeAll() {
+		variables.site = new tests.helpers.PageServer()
+		variables.api = new tests.helpers.PageServer()
+		var article = fileRead( resource( "article.html" ) )
+		site.on( "/article", ( headers ) => { return { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" }, body: article } } )
+		site.on( "/moved", ( headers ) => { return { status: 301, headers: { "Location": "/plain" } } } )
+		site.on( "/plain", ( headers ) => { return { status: 200, headers: { "Content-Type": "text/html" }, body: '<title>Plain</title><meta property="og:image" content="pic.png">' } } )
+		site.on( "/latin1", ( headers ) => {
+			return { status: 200, headers: { "Content-Type": "text/html; charset=ISO-8859-1" }, body: '<meta property="og:title" content="Caf#char( 233 )#">'.getBytes( "ISO-8859-1" ) }
+		} )
+		site.on( "/photo.png", ( headers ) => { return { status: 200, headers: { "Content-Type": "image/png" }, body: "not really a png" } } )
+		site.on( "/talk", ( headers ) => {
+			return { status: 200, headers: { "Content-Type": "text/html" }, body: '<title>A talk</title><link rel="alternate" type="application/json+oembed" href="/oembed.json?url=talk">' }
+		} )
+		site.on( "/oembed.json", ( headers ) => {
+			return { status: 200, body: jsonSerialize( { type: "video", title: "From oEmbed", author_name: "Ada", author_url: "https://talks.example/ada",
+				html: "<iframe src=""https://talks.example/embed/1""></iframe>", width: 640, height: 360, provider_name: "Talks",
+				thumbnail_url: "https://talks.example/1.jpg", thumbnail_width: 480, thumbnail_height: 270 } ) }
+		} )
+		site.on( "/broken-oembed", ( headers ) => {
+			return { status: 200, headers: { "Content-Type": "text/html" }, body: '<title>Still fine</title><link rel="alternate" type="application/json+oembed" href="/nothing-here">' }
+		} )
+
+		api.on( "/repos/acme/widget", ( headers ) => {
+			return { status: 200, body: jsonSerialize( {
+				full_name: "acme/widget", description: "Widgets", language: "BoxLang", stargazers_count: 7, forks_count: 2,
+				open_issues_count: 1, pushed_at: "2026-11-01T00:00:00Z", archived: false, owner: { avatar_url: "https://avatars.example/acme.png" }
+			} ) }
+		} )
+		api.on( "/repos/acme/widget/issues/3", ( headers ) => {
+			return { status: 200, body: jsonSerialize( { number: 3, title: "It broke", body: "Line one#char( 10 )##char( 10 )#line   two", state: "closed", state_reason: "not_planned",
+				user: { login: "ada", avatar_url: "https://avatars.example/ada.png" }, comments: 4, created_at: "2026-10-01T00:00:00Z",
+				labels: [ { name: "bug", color: "d73a4a" } ] } ) }
+		} )
+		api.on( "/repos/acme/widget/issues/7", ( headers ) => {
+			return { status: 200, body: jsonSerialize( { number: 7, pull_request: {} } ) }
+		} )
+		api.on( "/repos/acme/widget/pulls/7", ( headers ) => {
+			return { status: 200, body: jsonSerialize( { number: 7, title: "Fix it", body: "", state: "closed", merged_at: "2026-10-02T00:00:00Z",
+				user: { login: "bob", avatar_url: "" }, comments: 1, review_comments: 2, created_at: "2026-10-01T00:00:00Z", labels: [],
+				additions: 10, deletions: 3, changed_files: 2 } ) }
+		} )
+		variables.options = { allowPrivateAddresses: true, endpoints: { github: api.at( "" ) }, timeoutSeconds: 2 }
+	}
+
+	function afterAll() {
+		site.stop()
+		api.stop()
+	}
+
+	function run() {
+
+		describe( "unfurl()", () => {
+
+			it( "reads a page's card and says where it came from", () => {
+				var card = unfurl( site.at( "/article" ), options )
+				expect( card.title ).toBe( "The Article" )
+				// relative to the page as served, not to its og:url
+				expect( card.image ).toBe( site.at( "/cover.jpg" ) )
+				expect( card.source ).toBe( "page" )
+				expect( card.requestedUrl ).toBe( site.at( "/article" ) )
+				expect( card.fetchedUrl ).toBe( site.at( "/article" ) )
+				expect( card.contentType ).toBe( "text/html; charset=utf-8" )
+				expect( card.details ).toBeEmpty()
+				expect( card.embed ).toBeEmpty()
+				expect( site.hits( "/article" ).last().headers[ "Accept" ] ).toInclude( "text/html" )
+				expect( site.hits( "/article" ).last().headers[ "User-agent" ] ).toInclude( "bx-unfurl/" )
+			} )
+
+			it( "resolves relative addresses against where a redirect ended up", () => {
+				var card = unfurl( site.at( "/moved" ), options )
+				expect( card.fetchedUrl ).toBe( site.at( "/plain" ) )
+				expect( card.url ).toBe( site.at( "/plain" ) )
+				expect( card.image ).toBe( site.at( "/pic.png" ) )
+			} )
+
+			it( "reads the page in the charset its Content-Type names", () => {
+				expect( unfurl( site.at( "/latin1" ), options ).title ).toBe( "Caf#char( 233 )#" )
+			} )
+
+			it( "makes a link straight to an image its own card", () => {
+				var card = unfurl( site.at( "/photo.png" ), options )
+				expect( card.source ).toBe( "image" )
+				expect( card.image ).toBe( site.at( "/photo.png" ) )
+				expect( card.images[ 1 ].type ).toBe( "image/png" )
+			} )
+
+			it( "adds a page's oEmbed author, thumbnail and embed, keeping the page's own title", () => {
+				var card = unfurl( site.at( "/talk" ), options )
+				expect( card.oembedUrl ).toBe( site.at( "/oembed.json?url=talk" ) )
+				expect( card.title ).toBe( "A talk" )
+				expect( card.author ).toBe( { name: "Ada", url: "https://talks.example/ada" } )
+				expect( card.image ).toBe( "https://talks.example/1.jpg" )
+				expect( card.images[ 1 ].width ).toBe( 480 )
+				expect( card.embed.html ).toInclude( "<iframe" )
+				expect( card.embed.providerName ).toBe( "Talks" )
+				expect( card.source ).toBe( "page" )
+			} )
+
+			it( "leaves oEmbed alone when the setting is off, or when the endpoint doesn't answer", () => {
+				var before = site.hits( "/oembed.json" ).len()
+				var card = unfurl( site.at( "/talk" ), options.copy().append( { oembed: false } ) )
+				expect( card.embed ).toBeEmpty()
+				expect( site.hits( "/oembed.json" ).len() ).toBe( before )
+				var broken = unfurl( site.at( "/broken-oembed" ), options )
+				expect( broken.title ).toBe( "Still fine" )
+				expect( broken.embed ).toBeEmpty()
+			} )
+
+			it( "refuses internal addresses by default", () => {
+				expect( () => unfurl( site.at( "/article" ) ) ).toThrow( type = "Unfurl.Refused" )
+			} )
+
+			describe( "GitHub", () => {
+
+				it( "reads a repository from the API", () => {
+					var card = unfurl( "https://github.com/acme/widget", options )
+					expect( card.source ).toBe( "github" )
+					expect( card.title ).toBe( "acme/widget" )
+					expect( card.siteName ).toBe( "GitHub" )
+					expect( card.image ).toBe( "https://avatars.example/acme.png" )
+					expect( card.details.kind ).toBe( "repo" )
+					expect( card.details.stars ).toBe( 7 )
+				} )
+
+				it( "reads an issue, with its state and labels", () => {
+					var card = unfurl( "https://github.com/acme/widget/issues/3", options )
+					expect( card.title ).toBe( "It broke" )
+					expect( card.description ).toBe( "Line one line two" )
+					expect( card.details.state ).toBe( "notPlanned" )
+					expect( card.details.labels ).toBe( [ { name: "bug", color: "d73a4a" } ] )
+				} )
+
+				it( "follows an /issues/ address that's a pull request to the pull", () => {
+					var card = unfurl( "https://github.com/acme/widget/issues/7", options )
+					expect( card.details.kind ).toBe( "pull" )
+					expect( card.details.state ).toBe( "merged" )
+					expect( card.details.comments ).toBe( 3 )
+					expect( card.details.changedFiles ).toBe( 2 )
+					expect( card.image ).toBe( "" )
+					expect( card.images ).toBeEmpty()
+				} )
+
+				it( "sends the token when there is one", () => {
+					unfurl( "https://github.com/acme/widget", options.copy().append( { githubToken: "t0ken" } ) )
+					expect( api.hits( "/repos/acme/widget" ).last().headers[ "Authorization" ] ).toBe( "Bearer t0ken" )
+				} )
+
+				it( "isn't asked when it's left out of the providers setting", () => {
+					var before = api.hits().len()
+					try {
+						unfurl( "https://github.com/acme/widget", options.copy().append( { providers: [ "youtube" ], timeoutSeconds: 1 } ) )
+					} catch ( any e ) {
+						// the real github.com may not be reachable from here; all that matters is the API wasn't called
+					}
+					expect( api.hits().len() ).toBe( before )
+				} )
+
+				it( "recognizes only repository, issue and pull request addresses", () => {
+					var gitHub = new bxModules.bxUnfurl.models.providers.GitHub()
+					expect( gitHub.target( "https://github.com/acme/widget.git" ) ).toBe( { kind: "repo", owner: "acme", repo: "widget", number: "" } )
+					expect( gitHub.target( "https://www.github.com/acme/widget/pull/12/files" ).kind ).toBe( "pull" )
+					expect( gitHub.target( "https://github.com/acme/widget/blob/main/README.md" ) ).toBeEmpty()
+					expect( gitHub.target( "https://github.com/acme/.." ) ).toBeEmpty()
+					expect( gitHub.target( "https://gist.github.com/acme/abc" ) ).toBeEmpty()
+				} )
+
+			} )
+
+		} )
+
+	}
+
+}

@@ -1,0 +1,108 @@
+/**
+ * The base of every provider: a site whose own API gives a better card than
+ * its pages' tags. A provider answers three things:
+ *
+ *   name()                          the card's `source`, and its name in the providers setting
+ *   target( address )               {} unless this provider handles the address, else what card() needs
+ *   card( target, fetcher, config ) the card's fields (see partial()), {} when the API doesn't answer,
+ *                                   so the page is read instead
+ *
+ * config is the merged settings for the fetch: endpoints, userAgent, githubToken and the rest.
+ */
+class {
+
+	string function name() {
+		return ""
+	}
+
+	struct function target( required string address ) {
+		return {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		return {}
+	}
+
+	/** Every field a provider's card can fill, empty. */
+	struct function partial() {
+		return {
+			title       : "",
+			description : "",
+			image       : "",
+			siteName    : "",
+			type        : "",
+			author      : { name: "", url: "" },
+			publishedAt : "",
+			embed       : {},
+			details     : {}
+		}
+	}
+
+	/**
+	 * A partial card from an oEmbed answer: title, author, the thumbnail as
+	 * the image, and embed. Used by the oEmbed providers and for pages that
+	 * point at an oEmbed endpoint.
+	 */
+	struct function fromOEmbed( required struct answer ) {
+		var o = arguments.answer
+		var result = partial()
+		result.title       = o.title ?: ""
+		result.description = o.description ?: ""
+		result.image       = httpOnly( o.thumbnail_url ?: "" )
+		result.siteName    = o.provider_name ?: ""
+		result.type        = o.type ?: ""
+		result.author      = { name: o.author_name ?: "", url: httpOnly( o.author_url ?: "" ) }
+		result.embed       = {
+			type            : o.type ?: "",
+			html            : o.html ?: "",
+			width           : number( o.width ?: 0 ),
+			height          : number( o.height ?: 0 ),
+			providerName    : o.provider_name ?: "",
+			providerUrl     : httpOnly( o.provider_url ?: "" ),
+			thumbnailUrl    : httpOnly( o.thumbnail_url ?: "" ),
+			thumbnailWidth  : number( o.thumbnail_width ?: 0 ),
+			thumbnailHeight : number( o.thumbnail_height ?: 0 )
+		}
+		return result
+	}
+
+	/** The parsed JSON at address (a struct or an array). Throws what SafeFetch throws, or on JSON that won't parse. */
+	function getJson( required fetcher, required string address, struct headers = {} ) {
+		var page = arguments.fetcher.get( arguments.address, 1048576, "application/json", arguments.headers )
+		return jsonDeserialize( createObject( "java", "java.lang.String" ).init( page.bytes, "UTF-8" ) )
+	}
+
+	/** config.endpoints[ key ] without a trailing slash. */
+	string function endpoint( required struct config, required string key ) {
+		return reReplace( arguments.config.endpoints[ arguments.key ] ?: "", "/+$", "" )
+	}
+
+	/** Percent-encoded for a query value or a path segment (a space as %20, not +). */
+	string function encode( required string value ) {
+		return createObject( "java", "java.net.URLEncoder" ).encode( arguments.value, "UTF-8" ).replace( "+", "%20", "all" )
+	}
+
+	/** The address if it's http(s) (a protocol-relative one gets https:), else "". */
+	string function httpOnly( string address = "" ) {
+		var value = trim( arguments.address )
+		if ( left( value, 2 ) == "//" ) {
+			value = "https:" & value
+		}
+		return reFindNoCase( "^https?://", value ) ? value : ""
+	}
+
+	/** Text from HTML (a Mastodon post's content). */
+	string function htmlToText( string html = "" ) {
+		if ( !len( trim( arguments.html ) ) ) {
+			return ""
+		}
+		// paragraphs and line breaks become spaces rather than running words together
+		var spaced = reReplaceNoCase( arguments.html, "<(br|/p)\b[^>]*>", " ", "all" )
+		return trim( createObject( "java", "org.jsoup.Jsoup" ).parse( spaced ).text() )
+	}
+
+	numeric function number( value = 0 ) {
+		return isNumeric( arguments.value ) ? arguments.value : 0
+	}
+
+}

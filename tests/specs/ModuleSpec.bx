@@ -1,0 +1,36 @@
+/** The module as installed: its settings and the BIFs. */
+class extends="testbox.system.BaseSpec" {
+
+	function run() {
+
+		describe( "bxUnfurl module", () => {
+
+			it( "registers its settings", () => {
+				var settings = getModuleInfo( "bxUnfurl" ).settings
+				expect( settings.userAgent ).toInclude( "bx-unfurl/" )
+				expect( settings.timeoutSeconds ).toBe( 8 )
+				expect( settings.maxBytes ).toBe( 1048576 )
+				expect( settings.maxRedirects ).toBe( 5 )
+				expect( settings.allowPrivateAddresses ).toBeFalse()
+				expect( settings.providers ).toBe( [ "github", "youtube", "vimeo", "npm", "forgebox", "bluesky", "reddit", "wikipedia", "mastodon" ] )
+				expect( settings.oembed ).toBeTrue()
+				expect( settings.endpoints.github ).toBe( "https://api.github.com" )
+				expect( settings.endpoints.wikipedia ).toBe( "" )
+				expect( settings.githubToken ).toBe( "" )
+			} )
+
+			it( "parses with unfurlHtml()", () => {
+				var card = unfurlHtml( '<meta property="og:title" content="T"><meta property="og:image" content="/i.png">', "https://t.example/a" )
+				expect( card.title ).toBe( "T" )
+				expect( card.image ).toBe( "https://t.example/i.png" )
+			} )
+
+			it( "refuses what unfurl() can't fetch", () => {
+				expect( () => unfurl( "file:///etc/hosts" ) ).toThrow( type = "Unfurl.Refused" )
+			} )
+
+		} )
+
+	}
+
+}

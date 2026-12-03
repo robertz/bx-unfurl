@@ -1,0 +1,89 @@
+/**
+ * Bluesky posts (https://bsky.app/profile/handle/post/rkey), from the public
+ * AppView API: the handle is resolved to its DID, then the post is read.
+ * A post labelled as adult or graphic shows the author's avatar, not its media.
+ * details: { kind: "post", network: "bluesky", handle, did, likes, reposts, replies, quotes, labelled }
+ */
+class extends="bxModules.bxUnfurl.models.providers.Provider" {
+
+	static {
+		HIDDEN_LABELS = "porn,sexual,nudity,graphic-media,gore"
+	}
+
+	string function name() {
+		return "bluesky"
+	}
+
+	/** { actor (a handle or a did), rkey } */
+	struct function target( required string address ) {
+		var found = reFindNoCase( "^https://(?:www\.)?bsky\.app/profile/([a-z0-9.:_-]+)/post/([a-z0-9]+)/?(?:[?##].*)?$", arguments.address, 1, true )
+		return found.pos[ 1 ] ? { actor: lcase( found.match[ 2 ] ), rkey: found.match[ 3 ] } : {}
+	}
+
+	struct function card( required struct target, required fetcher, required struct config ) {
+		var api = endpoint( arguments.config, "bluesky" ) & "/xrpc/"
+		try {
+			var did = arguments.target.actor
+			if ( left( did, 4 ) != "did:" ) {
+				did = getJson( arguments.fetcher, api & "com.atproto.identity.resolveHandle?handle=" & encode( did ) ).did ?: ""
+				if ( left( did, 4 ) != "did:" ) {
+					return {}
+				}
+			}
+			var answer = getJson( arguments.fetcher, api & "app.bsky.feed.getPosts?uris=" & encode( "at://#did#/app.bsky.feed.post/#arguments.target.rkey#" ) )
+			var posts = answer.posts ?: []
+			if ( !isArray( posts ) || !posts.len() ) {
+				return {}
+			}
+			var post = posts[ 1 ]
+			var author = post.author ?: {}
+			var labelled = false
+			for ( var label in post.labels ?: [] ) {
+				if ( listFindNoCase( static.HIDDEN_LABELS, label.val ?: "" ) ) {
+					labelled = true
+				}
+			}
+			var image = labelled ? "" : embedImage( post.embed ?: {} )
+			var handle = author.handle ?: ""
+			var displayName = len( trim( author.displayName ?: "" ) ) ? trim( author.displayName ) : handle
+			var result = partial()
+			result.title       = "#displayName# (@#handle#)"
+			result.description = post.record.text ?: ""
+			result.image       = len( image ) ? image : httpOnly( author.avatar ?: "" )
+			result.siteName    = "Bluesky"
+			result.type        = "post"
+			result.author      = { name: displayName, url: len( handle ) ? "https://bsky.app/profile/" & handle : "" }
+			result.publishedAt = post.record.createdAt ?: ""
+			result.details     = {
+				kind     : "post",
+				network  : "bluesky",
+				handle   : handle,
+				did      : did,
+				likes    : number( post.likeCount ?: 0 ),
+				reposts  : number( post.repostCount ?: 0 ),
+				replies  : number( post.replyCount ?: 0 ),
+				quotes   : number( post.quoteCount ?: 0 ),
+				labelled : labelled
+			}
+			return result
+		} catch ( any e ) {
+			return {}
+		}
+	}
+
+	/** The first picture in a post's embed view: its images, a link card's thumbnail, or the media beside a quoted post. */
+	private string function embedImage( required struct embed ) {
+		var images = arguments.embed.images ?: []
+		if ( isArray( images ) && images.len() ) {
+			return httpOnly( images[ 1 ].thumb ?: "" )
+		}
+		if ( isStruct( arguments.embed.external ?: "" ) ) {
+			return httpOnly( arguments.embed.external.thumb ?: "" )
+		}
+		if ( isStruct( arguments.embed.media ?: "" ) ) {
+			return embedImage( arguments.embed.media )
+		}
+		return ""
+	}
+
+}

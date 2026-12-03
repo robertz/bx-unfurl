@@ -1,0 +1,135 @@
+/**
+ * Fetches an address and returns its link-preview card: MetaParser's result
+ * plus where it came from. An address a provider handles (GitHub, YouTube,
+ * npm, ...: see the providers setting) is read from that site's API first,
+ * falling back to the page when the API doesn't answer. A page that points at
+ * an oEmbed endpoint gets that endpoint's author, thumbnail and embed too.
+ */
+class {
+
+	property name="settings";
+
+	static {
+		// provider name -> class in models/providers, in the order they're asked
+		CLASSES = [
+			github    : "GitHub",
+			youtube   : "YouTube",
+			vimeo     : "Vimeo",
+			npm       : "Npm",
+			forgebox  : "ForgeBox",
+			bluesky   : "Bluesky",
+			reddit    : "Reddit",
+			wikipedia : "Wikipedia",
+			// last: it matches any host with /@user/123 addresses
+			mastodon  : "Mastodon"
+		]
+	}
+
+	/** overrides: any of the module's settings, for every fetch this instance makes. */
+	function init( struct overrides = {} ) {
+		variables.settings = merged( getModuleInfo( "bxUnfurl" ).settings, arguments.overrides )
+		return this
+	}
+
+	/**
+	 * The card for targetUrl: everything MetaParser.parse() returns, and
+	 *   requestedUrl : the address asked for
+	 *   fetchedUrl   : where it ended up, after redirects
+	 *   contentType  : the answer's Content-Type ("" for a provider's card)
+	 *   source       : "page", "image" (the address was an image) or the provider's name
+	 * options: any of the module's settings, for this call.
+	 * Throws Unfurl.Refused, Unfurl.RateLimited or Unfurl.FetchError.
+	 */
+	struct function fetch( required string targetUrl, struct options = {} ) {
+		var config  = merged( variables.settings, arguments.options )
+		var address = trim( arguments.targetUrl )
+		var fetcher = new SafeFetch( config )
+		var parser  = new MetaParser()
+
+		for ( var name in static.CLASSES ) {
+			if ( !config.providers.findNoCase( name ) ) {
+				continue
+			}
+			var provider = new "bxModules.bxUnfurl.models.providers.#static.CLASSES[ name ]#"()
+			var target = provider.target( address )
+			var card = target.isEmpty() ? {} : provider.card( target, fetcher, config )
+			if ( !card.isEmpty() ) {
+				return fromCard( parser.blank( address ), card ).append( { requestedUrl: address, fetchedUrl: address, contentType: "", source: provider.name() } )
+			}
+		}
+
+		var page = fetcher.get( address, config.maxBytes, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" )
+		var mediaType = lcase( trim( listFirst( page.contentType, ";" ) ) )
+		var extras = { requestedUrl: address, fetchedUrl: page.url, contentType: page.contentType, source: "page" }
+
+		// a link straight to an image: the image is the card
+		if ( left( mediaType, 6 ) == "image/" ) {
+			var result = parser.blank( page.url )
+			result.image  = page.url
+			result.images = [ { url: page.url, secureUrl: "", type: mediaType, width: 0, height: 0, alt: "" } ]
+			extras.source = "image"
+			return result.append( extras )
+		}
+
+		var result = parser.parse( page.bytes, page.url, charsetOf( page.contentType ) )
+		if ( config.oembed && len( result.oembedUrl ) ) {
+			addOEmbed( result, fetcher )
+		}
+		return result.append( extras )
+	}
+
+	/** A provider's card laid over the blank result. */
+	private struct function fromCard( required struct result, required struct card ) {
+		for ( var key in [ "title", "description", "siteName", "type", "author", "publishedAt", "embed", "details" ] ) {
+			arguments.result[ key ] = arguments.card[ key ]
+		}
+		if ( len( arguments.card.image ) ) {
+			arguments.result.image  = arguments.card.image
+			arguments.result.images = [ { url: arguments.card.image, secureUrl: "", type: "", width: 0, height: 0, alt: "" } ]
+		}
+		return arguments.result
+	}
+
+	/**
+	 * The page's oEmbed answer: its embed, and the author, image and title
+	 * where the page's own tags had none. An endpoint that doesn't answer
+	 * changes nothing.
+	 */
+	private void function addOEmbed( required struct result, required fetcher ) {
+		try {
+			var helper = new bxModules.bxUnfurl.models.providers.Provider()
+			var answer = helper.getJson( arguments.fetcher, arguments.result.oembedUrl )
+			if ( !isStruct( answer ) ) {
+				return
+			}
+			var o = helper.fromOEmbed( answer )
+			arguments.result.embed = o.embed
+			if ( !len( arguments.result.author.name ) ) {
+				arguments.result.author = o.author
+			}
+			if ( !len( arguments.result.title ) ) {
+				arguments.result.title = o.title
+			}
+			if ( !len( arguments.result.image ) && len( o.image ) ) {
+				arguments.result.image  = o.image
+				arguments.result.images = [ { url: o.image, secureUrl: "", type: "", width: o.embed.thumbnailWidth, height: o.embed.thumbnailHeight, alt: "" } ]
+			}
+		} catch ( any e ) {
+			// the page's card stands on its own
+		}
+	}
+
+	/** settings with overrides on top; endpoints are merged key by key, so one endpoint can be overridden alone. */
+	private struct function merged( required struct base, required struct overrides ) {
+		var result = duplicate( arguments.base ).append( arguments.overrides )
+		result.endpoints = duplicate( arguments.base.endpoints ?: {} ).append( arguments.overrides.endpoints ?: {} )
+		return result
+	}
+
+	/** The charset parameter of a Content-Type, or "". */
+	private string function charsetOf( required string contentType ) {
+		var found = reFindNoCase( "charset\s*=\s*[""']?([^;""'\s]+)", arguments.contentType, 1, true )
+		return found.pos[ 1 ] ? found.match[ 2 ] : ""
+	}
+
+}

@@ -1,0 +1,94 @@
+/** SafeFetch: no internal addresses, every redirect checked, headers kept to the first hop. */
+class extends="testbox.system.BaseSpec" {
+
+	function fetcher( struct overrides = {} ) {
+		return new bxModules.bxUnfurl.models.SafeFetch(
+			{ timeoutSeconds: 2, userAgent: "bx-unfurl-tests", maxRedirects: 5, allowPrivateAddresses: false }.append( arguments.overrides )
+		)
+	}
+
+	function beforeAll() {
+		variables.site = new tests.helpers.PageServer()
+		variables.other = new tests.helpers.PageServer()
+		site.on( "/page", ( headers ) => { return { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" }, body: "<title>Page</title>" } } )
+		site.on( "/to-other", ( headers ) => { return { status: 302, headers: { "Location": other.at( "/landing" ) } } } )
+		site.on( "/loop", ( headers ) => { return { status: 302, headers: { "Location": "/loop" } } } )
+		site.on( "/busy", ( headers ) => { return { status: 429, headers: { "Retry-After": "120" } } } )
+		site.on( "/big", ( headers ) => { return { status: 200, body: repeatString( "x", 5000 ) } } )
+		other.on( "/landing", ( headers ) => { return { status: 200, body: "landed" } } )
+	}
+
+	function afterAll() {
+		site.stop()
+		other.stop()
+	}
+
+	function run() {
+
+		describe( "SafeFetch", () => {
+
+			it( "won't fetch from an internal address, including the ranges Java has no test for", () => {
+				var strict = fetcher()
+				var refused = [
+					"http://127.0.0.1/", "http://10.0.0.1/", "http://172.17.0.1/", "http://192.168.1.1/",
+					"http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/", "http://100.64.1.1/", "http://100.127.255.254/",
+					"http://192.0.0.8/", "http://198.18.0.5/", "http://240.0.0.1/", "http://255.255.255.255/",
+					"http://[::1]/", "http://[fc00::1]/", "http://[fd12:3456::1]/", "http://[fe80::1]/", "http://[64:ff9b::7f00:1]/",
+					"http://[::ffff:127.0.0.1]/", "file:///etc/passwd", "ftp://example.com/"
+				]
+				var allowed = []
+				for ( var address in refused ) {
+					try {
+						strict.requireSafe( address )
+						allowed.append( address )
+					} catch ( "Unfurl.Refused" e ) {
+						// as it should be
+					}
+				}
+				expect( allowed ).toBe( [] )
+				// public addresses pass (literal, so no DNS is needed)
+				for ( var address in [ "http://93.184.216.34/", "https://100.128.0.1/", "http://[2606:4700::6810:84e5]/", "http://[64:ff9b::5db8:d822]/" ] ) {
+					strict.requireSafe( address )
+				}
+			} )
+
+			it( "refuses the local test server unless private addresses are allowed", () => {
+				expect( () => fetcher().get( site.at( "/page" ), 1000 ) ).toThrow( type = "Unfurl.Refused" )
+				var page = fetcher( { allowPrivateAddresses: true } ).get( site.at( "/page" ), 1000 )
+				expect( toString( page.bytes ) ).toBe( "<title>Page</title>" )
+				expect( page.contentType ).toBe( "text/html; charset=utf-8" )
+			} )
+
+			it( "follows redirects, reports where it ended up, and sends headers only to the first hop", () => {
+				var page = fetcher( { allowPrivateAddresses: true } ).get( site.at( "/to-other" ), 1000, "*/*", { "Authorization": "Bearer secret" } )
+				expect( page.url ).toBe( other.at( "/landing" ) )
+				expect( site.hits( "/to-other" ).last().headers.keyExists( "Authorization" ) ).toBeTrue()
+				expect( other.hits( "/landing" ).last().headers.keyExists( "Authorization" ) ).toBeFalse()
+			} )
+
+			it( "stops after maxRedirects", () => {
+				expect( () => fetcher( { allowPrivateAddresses: true, maxRedirects: 2 } ).get( site.at( "/loop" ), 1000 ) ).toThrow( type = "Unfurl.FetchError", regex = "too many redirects" )
+			} )
+
+			it( "reports a 429 with its Retry-After", () => {
+				try {
+					fetcher( { allowPrivateAddresses: true } ).get( site.at( "/busy" ), 1000 )
+					fail( "no exception" )
+				} catch ( "Unfurl.RateLimited" e ) {
+					expect( e.extendedInfo ).toBe( "120" )
+				}
+			} )
+
+			it( "reads no more than maxBytes", () => {
+				expect( arrayLen( fetcher( { allowPrivateAddresses: true } ).get( site.at( "/big" ), 100 ).bytes ) ).toBe( 100 )
+			} )
+
+			it( "fails on a 404", () => {
+				expect( () => fetcher( { allowPrivateAddresses: true } ).get( site.at( "/nothing" ), 1000 ) ).toThrow( type = "Unfurl.FetchError", regex = "HTTP 404" )
+			} )
+
+		} )
+
+	}
+
+}
