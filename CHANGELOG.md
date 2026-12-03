@@ -8,3 +8,4 @@
 - Providers: sites read from their own APIs. GitHub repositories, issues and pull requests; YouTube and Vimeo (oEmbed); npm and ForgeBox packages; Mastodon, Bluesky and Reddit posts; Wikipedia articles. `providers` and `endpoints` settings.
 - oEmbed discovery: a page's oEmbed author, thumbnail and embed.
 - `author`, `publishedAt`, `embed` and `details` in every card.
+- `examples/smoke.bxs`: both BIFs end to end against a local server, with no network.
