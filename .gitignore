@@ -23,3 +23,6 @@ Thumbs.db
 
 # Env / secrets
 .env
+
+# Blog drafts
+docs/

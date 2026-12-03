@@ -1,0 +1,133 @@
+/**
+ * The BIFs end to end, with no network: a card is read from HTML, then pages,
+ * a redirect, an image, an oEmbed endpoint and a stand-in for GitHub's API are
+ * unfurled from a server this script starts on a free local port, and the
+ * addresses that mustn't be fetched are refused.
+ *   boxlang examples/smoke.bxs        with bx-unfurl in ./boxlang_modules or BoxLang HOME
+ */
+article = '<!doctype html>
+<html><head>
+	<title>Plain Title | Example News</title>
+	<meta name="description" content="The plain description">
+	<link rel="canonical" href="/articles/the-article">
+	<link rel="icon" href="/favicon.ico">
+	<meta property="og:type" content="article">
+	<meta property="og:title" content="The Article">
+	<meta property="og:description" content="What it says">
+	<meta property="og:site_name" content="Example News">
+	<meta property="og:image" content="/cover.jpg">
+	<meta property="og:image:width" content="1200">
+	<meta property="og:image:height" content="630">
+	<meta property="og:image:alt" content="A cover">
+	<meta name="author" content="Ada Lovelace">
+	<meta property="article:published_time" content="2026-11-02T10:00:00Z">
+	<meta name="twitter:card" content="summary_large_image">
+	<meta name="twitter:site" content="@examplenews">
+</head><body><h1>The Article</h1></body></html>'
+
+// 1. Read HTML you already have. Nothing is fetched; the address is what relative links resolve against.
+card = unfurlHtml( article, "https://news.example/articles/the-article?utm_source=feed" )
+println( "#card.title# (#card.type#) from #card.siteName#" )
+println( "  #card.description#" )
+println( "  url #card.url#, favicon #card.favicon#" )
+println( "  image #card.image# #card.images[ 1 ].width#x#card.images[ 1 ].height# '#card.images[ 1 ].alt#'" )
+println( "  by #card.author.name#, #card.publishedAt#, twitter #card.twitter.card# #card.twitter.site#" )
+
+// A page with no tags at all still has a card.
+bare = unfurlHtml( "<title>Just a title</title><p>Nothing else.</p>", "https://plain.example/page" )
+println( "Bare: '#bare.title#', image '#bare.image#', #bare.images.len()# images, url #bare.url#" )
+
+// 2. Fetch. One server plays a site and GitHub's API. It's on this machine,
+// which unfurl() refuses unless it's told that's fine.
+function answer( required exchange, required numeric status, string body = "", struct headers = {} ) {
+	for ( var name in arguments.headers ) {
+		arguments.exchange.getResponseHeaders().set( name, arguments.headers[ name ] )
+	}
+	var bytes = arguments.body.getBytes( "UTF-8" )
+	arguments.exchange.sendResponseHeaders( arguments.status, javacast( "long", arrayLen( bytes ) == 0 ? -1 : arrayLen( bytes ) ) )
+	if ( arrayLen( bytes ) ) {
+		arguments.exchange.getResponseBody().write( bytes )
+	}
+	arguments.exchange.close()
+}
+
+httpServer = createObject( "java", "com.sun.net.httpserver.HttpServer" ).create( createObject( "java", "java.net.InetSocketAddress" ).init( "127.0.0.1", 0 ), 0 )
+httpServer.createContext( "/", ( exchange ) => {
+	switch ( exchange.getRequestURI().getPath() ) {
+		case "/article":
+			answer( exchange, 200, article, { "Content-Type": "text/html; charset=utf-8" } )
+			break
+		case "/old-address":
+			answer( exchange, 301, "", { "Location": "/article" } )
+			break
+		case "/photo.png":
+			answer( exchange, 200, "not really a png", { "Content-Type": "image/png" } )
+			break
+		case "/talk":
+			answer( exchange, 200, '<title>A talk</title><link rel="alternate" type="application/json+oembed" href="/oembed.json?url=talk">', { "Content-Type": "text/html" } )
+			break
+		case "/oembed.json":
+			answer( exchange, 200, jsonSerialize( {
+				type: "video", title: "A talk about cards", author_name: "Ada", author_url: "https://talks.example/ada",
+				html: '<iframe src="https://talks.example/embed/1"></iframe>', width: 640, height: 360, provider_name: "Talks",
+				thumbnail_url: "https://talks.example/1.jpg", thumbnail_width: 480, thumbnail_height: 270
+			} ), { "Content-Type": "application/json" } )
+			break
+		case "/repos/acme/widget":
+			answer( exchange, 200, jsonSerialize( {
+				full_name: "acme/widget", description: "Widgets, mostly", language: "BoxLang", stargazers_count: 7, forks_count: 2,
+				open_issues_count: 1, pushed_at: "2026-11-01T00:00:00Z", archived: false, owner: { avatar_url: "https://avatars.example/acme.png" }
+			} ), { "Content-Type": "application/json" } )
+			break
+		case "/busy":
+			answer( exchange, 429, "", { "Retry-After": "120" } )
+			break
+		default:
+			answer( exchange, 404 )
+	}
+} )
+httpServer.start()
+try {
+	site = "http://127.0.0.1:#httpServer.getAddress().getPort()#"
+	options = { allowPrivateAddresses: true, timeoutSeconds: 5, endpoints: { github: site } }
+
+	card = unfurl( site & "/article", options )
+	println( "Fetched: #card.title#, source #card.source#, #card.contentType#, image #card.image#" )
+
+	card = unfurl( site & "/old-address", options )
+	println( "Redirected: asked for #card.requestedUrl#, read #card.fetchedUrl#" )
+
+	card = unfurl( site & "/photo.png", options )
+	println( "An image: source #card.source#, image #card.image#" )
+
+	// the page names an oEmbed endpoint, which fills in the author, thumbnail and embed
+	card = unfurl( site & "/talk", options )
+	println( "oEmbed: #card.title# by #card.author.name#, image #card.image#, embed #card.embed.type# #card.embed.width#x#card.embed.height# from #card.embed.providerName#" )
+
+	// 3. A provider: the address is GitHub's, so the card comes from its API (here, the server above).
+	card = unfurl( "https://github.com/acme/widget", options )
+	println( "Provider: #card.title#, source #card.source#" )
+	println( "  #card.description#" )
+	println( "  #card.details.language#, #card.details.stars# stars, #card.details.forks# forks, pushed #card.details.pushedAt#" )
+
+	// 4. What mustn't be fetched, or can't be, is a typed error.
+	try {
+		unfurl( site & "/busy", options )
+	} catch ( "Unfurl.RateLimited" e ) {
+		println( "Rate limited: #e.message# (retry after #e.extendedInfo#s)" )
+	}
+	try {
+		unfurl( site & "/nothing-here", options )
+	} catch ( "Unfurl.FetchError" e ) {
+		println( "Failed: #e.message#" )
+	}
+	for ( address in [ site & "/article", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "file:///etc/passwd" ] ) {
+		try {
+			unfurl( address )
+		} catch ( "Unfurl.Refused" e ) {
+			println( "Refused: #e.message#" )
+		}
+	}
+} finally {
+	httpServer.stop( 0 )
+}

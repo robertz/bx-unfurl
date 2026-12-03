@@ -51,6 +51,7 @@
         "test-modules/**",
         "run-tests.bxs",
         "setup-tests.bxs",
-        "scripts/**"
+        "scripts/**",
+        "docs/**"
     ]
 }

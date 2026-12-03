@@ -89,6 +89,14 @@ Reddit refuses or rate-limits many servers that ask without signing in, so its c
 | `Unfurl.RateLimited` | HTTP 429; `extendedInfo` holds Retry-After's seconds when it gave a number |
 | `Unfurl.FetchError` | anything else: timeouts, 4xx/5xx, too many redirects, a host that doesn't resolve |
 
+### Runnable example
+
+`examples/smoke.bxs` reads a card from HTML, then unfurls a page, a redirect, an image, a page with an oEmbed endpoint and a GitHub repository, all from a server it starts on a free local port, and shows what's refused:
+
+```bash
+boxlang examples/smoke.bxs
+```
+
 ## Settings
 
 In `boxlang.json` under `modules.bxUnfurl.settings`, or per call in `unfurl( url, options )`.
