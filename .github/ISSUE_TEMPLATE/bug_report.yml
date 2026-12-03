@@ -1,0 +1,49 @@
+name: Bug report
+description: A link whose card is wrong, an error that shouldn't be one, or anything else that's broken
+labels: [ bug ]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              A way around the internal-address checks is not a bug report: [report it privately](https://github.com/robertz/bx-unfurl/security/advisories/new).
+    - type: input
+      id: link
+      attributes:
+          label: The address
+          description: What you passed to `unfurl()`, if it's public. For `unfurlHtml()`, paste the page's `<head>` under "What happened".
+          placeholder: https://example.com/article
+    - type: textarea
+      id: happened
+      attributes:
+          label: What happened
+          description: The card you got (or the keys that are wrong), or the error's type and message.
+          render: text
+      validations:
+          required: true
+    - type: textarea
+      id: expected
+      attributes:
+          label: What you expected
+      validations:
+          required: true
+    - type: input
+      id: version
+      attributes:
+          label: bx-unfurl version
+          placeholder: 0.1.0
+      validations:
+          required: true
+    - type: input
+      id: boxlang
+      attributes:
+          label: BoxLang version
+          description: The first line of `boxlang --version`.
+          placeholder: 1.19.0
+      validations:
+          required: true
+    - type: textarea
+      id: settings
+      attributes:
+          label: Settings and options
+          description: Anything under `modules.bxUnfurl.settings` or passed as options, and whether bx-compat-cfml is loaded. Leave your GitHub token out.
+          render: json
